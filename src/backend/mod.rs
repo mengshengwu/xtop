@@ -1,0 +1,43 @@
+use crate::sample::{DeviceKind, DynamicInfo, StaticInfo};
+
+pub mod error;
+pub use error::BackendError;
+
+#[cfg(windows)]
+mod pdh;
+#[cfg(windows)]
+mod wide;
+#[cfg(windows)]
+pub mod win_wddm;
+
+pub trait Device: Send {
+    fn kind(&self) -> DeviceKind;
+    fn static_info(&self) -> &StaticInfo;
+    fn refresh(&mut self) -> Result<(), BackendError>;
+    fn dynamic(&self) -> &DynamicInfo;
+}
+
+pub trait DeviceBackend: Send {
+    fn name(&self) -> &'static str;
+    fn probe(&mut self) -> Result<Vec<Box<dyn Device>>, BackendError>;
+}
+
+pub fn all_backends() -> Vec<Box<dyn DeviceBackend>> {
+    let mut v: Vec<Box<dyn DeviceBackend>> = Vec::new();
+    #[cfg(windows)]
+    {
+        v.push(Box::new(win_wddm::WddmBackend::new()));
+    }
+    v
+}
+
+pub fn probe_all() -> Vec<Box<dyn Device>> {
+    let mut devices = Vec::new();
+    for mut backend in all_backends() {
+        match backend.probe() {
+            Ok(mut ds) => devices.append(&mut ds),
+            Err(e) => eprintln!("backend {} probe failed: {}", backend.name(), e),
+        }
+    }
+    devices
+}

@@ -1,0 +1,11 @@
+[http]
+multiplexing = false
+check-revoke = false
+
+[net]
+git-fetch-with-cli = true
+retry = 5
+
+[registries.crates-io]
+protocol = "git"
+
