@@ -6,6 +6,8 @@ pub use error::BackendError;
 #[cfg(windows)]
 mod pdh;
 #[cfg(windows)]
+mod process_name;
+#[cfg(windows)]
 mod wide;
 #[cfg(windows)]
 pub mod win_wddm;

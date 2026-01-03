@@ -58,6 +58,13 @@ fn main() -> anyhow::Result<()> {
     }
 
     if args.once {
+        // Rate counters need two samples separated in time. probe()'s
+        // initial collect + refresh()'s second collect are only milliseconds
+        // apart, which yields zero util. Sleep briefly and refresh again.
+        std::thread::sleep(Duration::from_millis(500));
+        for d in devices.iter_mut() {
+            let _ = d.refresh();
+        }
         match args.format {
             OutputFormat::Text => snapshot::print_text(&devices),
             OutputFormat::Json => snapshot::print_json(&devices),

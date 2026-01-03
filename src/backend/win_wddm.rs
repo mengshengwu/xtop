@@ -14,9 +14,9 @@
 //! doesn't know a LUID (common for MCDM-only NPU adapters enumerated by
 //! WDDM but not by DXGI), we fall back to a synthesized name.
 //!
-//! Memory comes from `\GPU Adapter Memory(*)` (shared + dedicated),
-//! matching the Task Manager "Shared GPU memory" / "Dedicated GPU memory"
-//! readouts.
+//! Memory comes from `\GPU Adapter Memory(*)` (system-wide totals) for the
+//! device panel, and `\GPU Process Memory(*)` (per-pid) for the process
+//! table — both match Task Manager's equivalent columns.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -29,12 +29,11 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::core::Interface;
 
 use super::error::BackendError;
-use super::pdh::{AdapterMemoryQuery, EngineQuery};
+use super::pdh::{AdapterMemoryQuery, EngineUtilQuery, ProcessMemoryQuery};
+use super::process_name;
 use super::wide::wide_to_string;
 use super::{Device, DeviceBackend};
-use crate::sample::{DeviceKind, DynamicInfo, StaticInfo};
-
-const GPU_ENGINE_PATTERN: &str = r"\GPU Engine(*)\Utilization Percentage";
+use crate::sample::{DeviceKind, DynamicInfo, ProcessEntry, StaticInfo};
 
 pub struct WddmBackend;
 
@@ -50,26 +49,35 @@ impl DeviceBackend for WddmBackend {
     }
 
     fn probe(&mut self) -> Result<Vec<Box<dyn Device>>, BackendError> {
-        let engine_query = EngineQuery::open(GPU_ENGINE_PATTERN).map_err(|e| {
+        let mut engine_query = EngineUtilQuery::open().map_err(|e| {
             BackendError::NotAvailable(format!(
                 "GPU Engine counters unavailable — is the perflib GPU provider enabled? ({e})"
             ))
         })?;
-        let engines_by_luid = engine_query.engine_types_by_luid();
+        // Initial sample to discover LUIDs and engine types. This also
+        // primes the query for rate counters.
+        let rows = engine_query.sample().unwrap_or_default();
+        let mut engines_by_luid: HashMap<String, HashSet<String>> = HashMap::new();
+        for (meta, _) in &rows {
+            if let (Some(luid), Some(eng)) = (&meta.luid, &meta.engtype) {
+                engines_by_luid
+                    .entry(luid.clone())
+                    .or_default()
+                    .insert(eng.clone());
+            }
+        }
 
         let mem_query = AdapterMemoryQuery::open().ok();
+        let proc_mem_query = ProcessMemoryQuery::open().ok();
         let dxgi_names = enumerate_dxgi_names().unwrap_or_default();
 
         let shared_engine = Arc::new(Mutex::new(engine_query));
         let shared_mem = mem_query.map(|q| Arc::new(Mutex::new(q)));
+        let shared_proc_mem = proc_mem_query.map(|q| Arc::new(Mutex::new(q)));
 
         let mut devices: Vec<Box<dyn Device>> = Vec::new();
         for (luid, engines) in engines_by_luid {
             let kind = classify(&engines);
-            // Skip pure "software" adapters (Microsoft Basic Render Driver).
-            // Heuristic: DXGI reports them as VendorId 0x1414. We only see
-            // names here; if the DXGI name contains "Microsoft Basic Render"
-            // we filter them out.
             let (name, is_software) = resolve_name(&luid, kind, &dxgi_names);
             if is_software {
                 continue;
@@ -88,10 +96,10 @@ impl DeviceBackend for WddmBackend {
                 engine_types_of_interest: engines_of_interest(kind, &engines),
                 engine_query: shared_engine.clone(),
                 mem_query: shared_mem.clone(),
+                proc_mem_query: shared_proc_mem.clone(),
             }));
         }
 
-        // Stable ordering: GPU before NPU, then by device_name.
         devices.sort_by(|a, b| {
             (a.kind() as u8, a.static_info().device_name.clone()).cmp(&(
                 b.kind() as u8,
@@ -119,7 +127,6 @@ fn classify(engines: &HashSet<String>) -> DeviceKind {
 }
 
 fn engines_of_interest(kind: DeviceKind, engines: &HashSet<String>) -> Vec<String> {
-    // Which engine types to sum into util_pct.
     match kind {
         DeviceKind::Gpu => {
             let mut v: Vec<String> = ["3D", "Compute", "Graphics_1"]
@@ -128,7 +135,6 @@ fn engines_of_interest(kind: DeviceKind, engines: &HashSet<String>) -> Vec<Strin
                 .map(|s| s.to_string())
                 .collect();
             if v.is_empty() {
-                // Fallback: take whatever is there.
                 v = engines.iter().cloned().collect();
             }
             v
@@ -181,9 +187,6 @@ fn resolve_name(luid: &str, kind: DeviceKind, names: &HashMap<String, DxgiName>)
             || n.vendor_id == 0x1414;
         return (n.description.clone(), is_software);
     }
-    // DXGI didn't enumerate this LUID — common for MCDM-only NPU adapters.
-    // If the platform has any QCOM adapter in DXGI, assume this is a
-    // Qualcomm Hexagon NPU; otherwise give a generic label.
     let any_qcom = names
         .values()
         .any(|n| matches!(n.vendor_id, 0x4D4F4351 | 0x5143));
@@ -199,7 +202,6 @@ fn vendor_from_name(names: &HashMap<String, DxgiName>, luid: &str) -> String {
     if let Some(n) = names.get(luid) {
         return vendor_from_id(n.vendor_id);
     }
-    // If DXGI doesn't know the LUID, infer from any QCOM adapter present.
     if names
         .values()
         .any(|n| matches!(n.vendor_id, 0x4D4F4351 | 0x5143))
@@ -225,8 +227,9 @@ struct WddmDevice {
     kind: DeviceKind,
     luid: String,
     engine_types_of_interest: Vec<String>,
-    engine_query: Arc<Mutex<EngineQuery>>,
+    engine_query: Arc<Mutex<EngineUtilQuery>>,
     mem_query: Option<Arc<Mutex<AdapterMemoryQuery>>>,
+    proc_mem_query: Option<Arc<Mutex<ProcessMemoryQuery>>>,
 }
 
 impl Device for WddmDevice {
@@ -240,30 +243,41 @@ impl Device for WddmDevice {
         &self.dynamic
     }
     fn refresh(&mut self) -> Result<(), BackendError> {
-        // Utilization
-        if let Ok(mut q) = self.engine_query.lock() {
-            if let Ok(rows) = q.sample() {
-                let mut sum: f64 = 0.0;
-                for (meta, v) in rows {
-                    if meta.luid_hex.as_deref() != Some(self.luid.as_str()) {
-                        continue;
-                    }
-                    let matches = match &meta.engtype {
-                        Some(e) => self
-                            .engine_types_of_interest
-                            .iter()
-                            .any(|wanted| wanted == e),
-                        None => false,
-                    };
-                    if matches {
-                        sum += v;
-                    }
-                }
-                self.dynamic.util_pct = Some(sum.clamp(0.0, 100.0) as f32);
+        // Grab engine utilization rows for this tick. A single sample covers
+        // every device, so ideally we'd share the result across all devices;
+        // for simplicity we let each device sample independently. PDH
+        // internally caches within the same tick, so the cost is small.
+        let engine_rows = self
+            .engine_query
+            .lock()
+            .ok()
+            .and_then(|mut q| q.sample().ok())
+            .unwrap_or_default();
+
+        // Device-level util: sum engines-of-interest across every process on
+        // this LUID.
+        let mut device_util: f64 = 0.0;
+        // Per-process util: sum engines-of-interest per pid.
+        let mut per_pid_util: HashMap<u32, f64> = HashMap::new();
+        for (meta, v) in &engine_rows {
+            if meta.luid.as_deref() != Some(self.luid.as_str()) {
+                continue;
+            }
+            let matches = match &meta.engtype {
+                Some(e) => self.engine_types_of_interest.iter().any(|w| w == e),
+                None => false,
+            };
+            if !matches {
+                continue;
+            }
+            device_util += v;
+            if let Some(pid) = meta.pid {
+                *per_pid_util.entry(pid).or_insert(0.0) += v;
             }
         }
+        self.dynamic.util_pct = Some((device_util.clamp(0.0, 100.0)) as f32);
 
-        // Memory (system-wide total — matches Task Manager)
+        // Device-level memory.
         if let Some(m) = &self.mem_query {
             if let Ok(mut q) = m.lock() {
                 if let Ok(map) = q.sample() {
@@ -273,22 +287,59 @@ impl Device for WddmDevice {
                 }
             }
         }
-
-        // Total memory (budget). Try DXGI first; fall back to the shared
-        // memory ceiling that WDDM reports uniformly for all adapters on
-        // integrated platforms (~half of physical RAM on Windows).
         if let Ok(total) = query_total_budget(&self.luid) {
             self.dynamic.mem_total = Some(total);
         } else {
             self.dynamic.mem_total = shared_memory_ceiling();
         }
 
+        // Per-process memory for this LUID.
+        let mut per_pid_mem: HashMap<u32, (u64, u64)> = HashMap::new();
+        if let Some(pm) = &self.proc_mem_query {
+            if let Ok(mut q) = pm.lock() {
+                if let Ok(map) = q.sample() {
+                    for ((pid, luid), sample) in map {
+                        if luid == self.luid {
+                            per_pid_mem.insert(pid, (sample.shared, sample.dedicated));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Merge util + mem into ProcessEntry.
+        let mut all_pids: HashSet<u32> =
+            per_pid_util.keys().copied().collect();
+        all_pids.extend(per_pid_mem.keys().copied());
+        let mut entries: Vec<ProcessEntry> = all_pids
+            .into_iter()
+            .map(|pid| {
+                let util = per_pid_util.get(&pid).copied().unwrap_or(0.0) as f32;
+                let (shared, dedicated) =
+                    per_pid_mem.get(&pid).copied().unwrap_or((0, 0));
+                ProcessEntry {
+                    pid,
+                    name: process_name::resolve(pid),
+                    util_pct: util.clamp(0.0, 100.0),
+                    mem_shared: shared,
+                    mem_dedicated: dedicated,
+                }
+            })
+            // Drop rows that contribute no signal.
+            .filter(|e| e.util_pct > 0.0 || e.mem_shared > 0 || e.mem_dedicated > 0)
+            .collect();
+        entries.sort_by(|a, b| {
+            b.util_pct
+                .partial_cmp(&a.util_pct)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.mem_shared.cmp(&a.mem_shared))
+        });
+        self.dynamic.processes = entries;
+
         Ok(())
     }
 }
 
-/// Approximate the WDDM shared-memory ceiling: physical RAM / 2.
-/// `GetPhysicallyInstalledSystemMemory` returns KiB.
 fn shared_memory_ceiling() -> Option<u64> {
     use windows::Win32::System::SystemInformation::GetPhysicallyInstalledSystemMemory;
     let mut kib: u64 = 0;

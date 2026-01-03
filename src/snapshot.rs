@@ -20,6 +20,8 @@ fn fmt_mb(bytes: u64) -> String {
     }
 }
 
+const TOP_N_PROCS: usize = 5;
+
 pub fn print_text(devices: &[Box<dyn Device>]) {
     let snaps = snap(devices);
     if snaps.is_empty() {
@@ -42,12 +44,32 @@ pub fn print_text(devices: &[Box<dyn Device>]) {
             (Some(u), Some(t)) => format!("{} / {}", fmt_mb(u), fmt_mb(t)),
             _ => "N/A".into(),
         };
-        let luid = s
-            .static_info
-            .adapter_luid
-            .as_deref()
-            .unwrap_or("-");
+        let luid = s.static_info.adapter_luid.as_deref().unwrap_or("-");
         println!("[{kind}] {name} ({vendor}, luid={luid})  util={util}  mem={mem}");
+        if !s.dynamic.processes.is_empty() {
+            println!("  {:>6}  {:<30}  {:>6}  {:>10}  {:>10}",
+                "PID", "Name", "Util", "Shared", "Dedic.");
+            for p in s.dynamic.processes.iter().take(TOP_N_PROCS) {
+                println!(
+                    "  {:>6}  {:<30}  {:>5.1}%  {:>10}  {:>10}",
+                    p.pid,
+                    truncate(&p.name, 30),
+                    p.util_pct,
+                    fmt_mb(p.mem_shared),
+                    fmt_mb(p.mem_dedicated),
+                );
+            }
+        }
+    }
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(n.saturating_sub(1)).collect();
+        out.push('…');
+        out
     }
 }
 

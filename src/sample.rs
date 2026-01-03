@@ -26,6 +26,19 @@ pub struct DynamicInfo {
     pub clock_max_mhz: Option<u32>,
     pub temp_c: Option<f32>,
     pub power_w: Option<f32>,
+    /// Processes currently holding GPU/NPU resources on this device,
+    /// sorted by util_pct descending.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub processes: Vec<ProcessEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProcessEntry {
+    pub pid: u32,
+    pub name: String,
+    pub util_pct: f32,
+    pub mem_shared: u64,
+    pub mem_dedicated: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]

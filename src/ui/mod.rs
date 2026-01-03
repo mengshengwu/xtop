@@ -15,16 +15,22 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::Line,
-    widgets::{Block, Borders, Gauge, Paragraph, Sparkline},
+    widgets::{Block, Borders, Cell, Gauge, Paragraph, Row, Sparkline, Table},
 };
 
 use crate::backend::Device;
 use crate::sample::DeviceKind;
 
 const HISTORY_LEN: usize = 120;
+const TOP_N_MIN: usize = 0;
+const TOP_N_MAX: usize = 20;
 
 struct DeviceUi {
     util_history: VecDeque<u64>,
+}
+
+struct AppState {
+    top_n: usize,
 }
 
 pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<()> {
@@ -39,6 +45,7 @@ pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<
             util_history: VecDeque::with_capacity(HISTORY_LEN),
         })
         .collect();
+    let mut app = AppState { top_n: 5 };
 
     let mut last_tick = Instant::now() - interval;
 
@@ -55,16 +62,27 @@ pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<
             last_tick = Instant::now();
         }
 
-        terminal.draw(|f| render(f, &devices, &state))?;
+        terminal.draw(|f| render(f, &devices, &state, &app))?;
 
         let remaining = interval.saturating_sub(last_tick.elapsed());
         let poll_dur = remaining.min(Duration::from_millis(100));
         if event::poll(poll_dur)? {
             if let Event::Key(k) = event::read()? {
-                if k.kind == KeyEventKind::Press
-                    && matches!(k.code, KeyCode::Char('q') | KeyCode::Esc)
-                {
-                    break Ok(());
+                if k.kind == KeyEventKind::Press {
+                    match k.code {
+                        KeyCode::Char('q') | KeyCode::Esc => break Ok(()),
+                        KeyCode::Char('+') | KeyCode::Char('=') => {
+                            if app.top_n < TOP_N_MAX {
+                                app.top_n += 1;
+                            }
+                        }
+                        KeyCode::Char('-') | KeyCode::Char('_') => {
+                            if app.top_n > TOP_N_MIN {
+                                app.top_n -= 1;
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
@@ -76,10 +94,17 @@ pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<
     result
 }
 
-fn render(f: &mut ratatui::Frame<'_>, devices: &[Box<dyn Device>], state: &[DeviceUi]) {
+fn render(
+    f: &mut ratatui::Frame<'_>,
+    devices: &[Box<dyn Device>],
+    state: &[DeviceUi],
+    app: &AppState,
+) {
     let area = f.area();
-    let outer =
-        Block::default().borders(Borders::ALL).title(" xtop — q/Esc quit ");
+    let outer = Block::default().borders(Borders::ALL).title(format!(
+        " xtop — q/Esc quit   +/- procs ({})",
+        app.top_n
+    ));
     let inner = outer.inner(area);
     f.render_widget(outer, area);
 
@@ -91,12 +116,11 @@ fn render(f: &mut ratatui::Frame<'_>, devices: &[Box<dyn Device>], state: &[Devi
         return;
     }
 
-    let constraints: Vec<Constraint> = (0..devices.len())
-        .map(|_| Constraint::Min(8))
-        .collect();
+    let constraints: Vec<Constraint> =
+        (0..devices.len()).map(|_| Constraint::Fill(1)).collect();
     let rows = Layout::vertical(constraints).split(inner);
     for (i, (d, s)) in devices.iter().zip(state.iter()).enumerate() {
-        render_device(f, rows[i], d.as_ref(), s);
+        render_device(f, rows[i], d.as_ref(), s, app);
     }
 }
 
@@ -108,7 +132,13 @@ fn fmt_mb(bytes: u64) -> String {
     }
 }
 
-fn render_device(f: &mut ratatui::Frame<'_>, area: Rect, device: &dyn Device, ui: &DeviceUi) {
+fn render_device(
+    f: &mut ratatui::Frame<'_>,
+    area: Rect,
+    device: &dyn Device,
+    ui: &DeviceUi,
+    app: &AppState,
+) {
     let kind = match device.kind() {
         DeviceKind::Gpu => "GPU",
         DeviceKind::Npu => "NPU",
@@ -128,15 +158,32 @@ fn render_device(f: &mut ratatui::Frame<'_>, area: Rect, device: &dyn Device, ui
     let inner = block.inner(area);
     f.render_widget(block, area);
 
+    // Top section: gauges + info + sparkline (compact, 4 rows).
+    // Bottom section: process table (top_n rows + header).
+    let table_rows = if app.top_n > 0 {
+        Constraint::Length(1 + app.top_n as u16)
+    } else {
+        Constraint::Length(0)
+    };
+    let [summary_area, table_area] =
+        Layout::vertical([Constraint::Min(4), table_rows]).areas(inner);
+
+    render_summary(f, summary_area, device, ui);
+    if app.top_n > 0 {
+        render_process_table(f, table_area, device, app.top_n);
+    }
+}
+
+fn render_summary(f: &mut ratatui::Frame<'_>, area: Rect, device: &dyn Device, ui: &DeviceUi) {
+    let dyn_info = device.dynamic();
+
     let rows = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Min(1),
     ])
-    .split(inner);
-
-    let dyn_info = device.dynamic();
+    .split(area);
 
     let util = dyn_info.util_pct.unwrap_or(0.0).clamp(0.0, 100.0);
     let util_label = dyn_info
@@ -179,6 +226,7 @@ fn render_device(f: &mut ratatui::Frame<'_>, area: Rect, device: &dyn Device, ui
     if let Some(luid) = &device.static_info().adapter_luid {
         info_line.push(format!("luid {luid}"));
     }
+    info_line.push(format!("{} procs", dyn_info.processes.len()));
     let info = Paragraph::new(Line::from(info_line.join("  ")))
         .style(Style::default().fg(Color::Gray));
     f.render_widget(info, rows[2]);
@@ -189,4 +237,42 @@ fn render_device(f: &mut ratatui::Frame<'_>, area: Rect, device: &dyn Device, ui
         .max(100)
         .style(Style::default().fg(Color::Yellow));
     f.render_widget(spark, rows[3]);
+}
+
+fn render_process_table(f: &mut ratatui::Frame<'_>, area: Rect, device: &dyn Device, top_n: usize) {
+    let procs = &device.dynamic().processes;
+    let header = Row::new(vec![
+        Cell::from("PID"),
+        Cell::from("Name"),
+        Cell::from("Util"),
+        Cell::from("Shared"),
+        Cell::from("Dedic."),
+    ])
+    .style(Style::default().add_modifier(Modifier::BOLD | Modifier::DIM));
+
+    let rows: Vec<Row> = procs
+        .iter()
+        .take(top_n)
+        .map(|p| {
+            Row::new(vec![
+                Cell::from(p.pid.to_string()),
+                Cell::from(p.name.clone()),
+                Cell::from(format!("{:>5.1}%", p.util_pct)),
+                Cell::from(fmt_mb(p.mem_shared)),
+                Cell::from(fmt_mb(p.mem_dedicated)),
+            ])
+        })
+        .collect();
+
+    let widths = [
+        Constraint::Length(7),
+        Constraint::Fill(2),
+        Constraint::Length(7),
+        Constraint::Length(10),
+        Constraint::Length(10),
+    ];
+    let table = Table::new(rows, widths)
+        .header(header)
+        .style(Style::default().fg(Color::White));
+    f.render_widget(table, area);
 }
