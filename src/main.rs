@@ -17,7 +17,7 @@ enum OutputFormat {
 #[derive(Parser, Debug)]
 #[command(
     name = "xtop",
-    about = "nvtop-like GPU/NPU monitor (Snapdragon X Elite first)",
+    about = "A simple top for GPU and NPU.",
     version
 )]
 struct Args {
