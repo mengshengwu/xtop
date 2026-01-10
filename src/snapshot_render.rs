@@ -26,8 +26,7 @@ pub fn render_scenario_to_string(
     for _ in 0..warmup {
         for (d, s) in devices.iter_mut().zip(state.iter_mut()) {
             let _ = d.refresh();
-            let v = d.dynamic().util_pct.unwrap_or(0.0);
-            ui::push_util_sample(s, v);
+            ui::push_samples(s, d.as_ref());
         }
     }
 
