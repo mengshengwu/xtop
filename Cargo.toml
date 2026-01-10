@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 
+[features]
+# Enables a synthetic backend + `--render-snapshot` CLI path used by tests and
+# by Claude to iterate on the TUI without real hardware.
+fixture = []
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
@@ -11,6 +16,9 @@ crossterm = "0.29"
 ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+insta = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

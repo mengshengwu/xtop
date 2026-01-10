@@ -101,6 +101,30 @@ The ground-truth comparison is **Windows Task Manager**:
 
 To force NPU load for testing: enable Windows Studio Effects on the camera, or toggle Live Captions (`Win+Ctrl+L`) on a Copilot+ PC.
 
+## TUI iteration (Claude-facing)
+
+The TUI cannot be "seen" from inside Claude. Use the `fixture` feature to
+render a deterministic frame against a synthetic backend and capture it as
+ASCII text — both for manual inspection and for insta snapshot tests.
+
+Scenarios live in `src/backend/fixture.rs` (`empty | typical | stress | edge`).
+`TestBackend` render path + text dump is in `src/snapshot_render.rs`.
+Snapshots are checked into `src/snapshots/`.
+
+```
+# Print one frame to stdout (for eyeballing):
+cargo run --features fixture -- --render-snapshot typical --size 120x40
+cargo run --features fixture -- --render-snapshot stress  --size 140x50 --snapshot-top-n 20
+
+# Iterate: change ui/mod.rs, re-run the snapshot suite, read the diff:
+cargo test --features fixture
+INSTA_UPDATE=always cargo test --features fixture   # accept intended changes
+```
+
+The `fixture` feature is dev-only; no synthetic data is compiled into the
+default binary. The production `cargo run` / `cargo run -- --once` paths are
+untouched.
+
 ## Conventions
 
 - All user-facing text / code / comments / commit messages are English.

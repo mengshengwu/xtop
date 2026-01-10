@@ -1,6 +1,8 @@
 mod backend;
 mod sample;
 mod snapshot;
+#[cfg(feature = "fixture")]
+mod snapshot_render;
 mod ui;
 
 use std::time::Duration;
@@ -40,6 +42,22 @@ struct Args {
     /// TUI refresh interval in milliseconds. Clamped to [100, 99900].
     #[arg(short = 'd', long = "interval", default_value_t = 1000)]
     interval_ms: u64,
+
+    /// Render one frame against a synthetic scenario and print it as ASCII.
+    /// Scenarios: empty | typical | stress | edge.
+    #[cfg(feature = "fixture")]
+    #[arg(long, value_name = "SCENARIO")]
+    render_snapshot: Option<String>,
+
+    /// Terminal size for --render-snapshot (WxH).
+    #[cfg(feature = "fixture")]
+    #[arg(long, value_name = "WxH", default_value = "120x40")]
+    size: String,
+
+    /// Process-table row count for --render-snapshot.
+    #[cfg(feature = "fixture")]
+    #[arg(long, default_value_t = 5)]
+    snapshot_top_n: usize,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -50,6 +68,26 @@ fn main() -> anyhow::Result<()> {
     } else if args.csv {
         args.once = true;
         args.format = OutputFormat::Csv;
+    }
+
+    #[cfg(feature = "fixture")]
+    if let Some(scn) = args.render_snapshot.as_deref() {
+        let scenario = backend::fixture::Scenario::parse(scn).ok_or_else(|| {
+            anyhow::anyhow!("unknown scenario '{scn}' (expected empty|typical|stress|edge)")
+        })?;
+        let (w, h) = snapshot_render::parse_size(&args.size)
+            .ok_or_else(|| anyhow::anyhow!("invalid --size '{}' (expected WxH)", args.size))?;
+        // 30 warm-up frames populate the sparkline without filling the whole
+        // 120-sample history — keeps snapshots visually interesting.
+        let out = snapshot_render::render_scenario_to_string(
+            scenario,
+            w,
+            h,
+            args.snapshot_top_n,
+            30,
+        );
+        print!("{out}");
+        return Ok(());
     }
 
     let mut devices = backend::probe_all();

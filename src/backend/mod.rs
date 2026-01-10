@@ -12,6 +12,9 @@ mod wide;
 #[cfg(windows)]
 pub mod win_wddm;
 
+#[cfg(feature = "fixture")]
+pub mod fixture;
+
 pub trait Device: Send {
     fn kind(&self) -> DeviceKind;
     fn static_info(&self) -> &StaticInfo;

@@ -25,12 +25,31 @@ const HISTORY_LEN: usize = 120;
 const TOP_N_MIN: usize = 0;
 const TOP_N_MAX: usize = 20;
 
-struct DeviceUi {
-    util_history: VecDeque<u64>,
+pub(crate) struct DeviceUi {
+    pub(crate) util_history: VecDeque<u64>,
 }
 
-struct AppState {
+pub(crate) struct AppState {
+    pub(crate) top_n: usize,
+}
+
+pub(crate) fn make_state(
+    devices: &[Box<dyn Device>],
     top_n: usize,
+) -> (Vec<DeviceUi>, AppState) {
+    let ui = (0..devices.len())
+        .map(|_| DeviceUi {
+            util_history: VecDeque::with_capacity(HISTORY_LEN),
+        })
+        .collect();
+    (ui, AppState { top_n })
+}
+
+pub(crate) fn push_util_sample(ui: &mut DeviceUi, util_pct: f32) {
+    if ui.util_history.len() == HISTORY_LEN {
+        ui.util_history.pop_front();
+    }
+    ui.util_history.push_back(util_pct.round() as u64);
 }
 
 pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<()> {
@@ -40,12 +59,7 @@ pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    let mut state: Vec<DeviceUi> = (0..devices.len())
-        .map(|_| DeviceUi {
-            util_history: VecDeque::with_capacity(HISTORY_LEN),
-        })
-        .collect();
-    let mut app = AppState { top_n: 5 };
+    let (mut state, mut app) = make_state(&devices, 5);
 
     let mut last_tick = Instant::now() - interval;
 
@@ -54,10 +68,7 @@ pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<
             for (d, s) in devices.iter_mut().zip(state.iter_mut()) {
                 let _ = d.refresh();
                 let v = d.dynamic().util_pct.unwrap_or(0.0);
-                if s.util_history.len() == HISTORY_LEN {
-                    s.util_history.pop_front();
-                }
-                s.util_history.push_back(v.round() as u64);
+                push_util_sample(s, v);
             }
             last_tick = Instant::now();
         }
@@ -94,7 +105,7 @@ pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<
     result
 }
 
-fn render(
+pub(crate) fn render(
     f: &mut ratatui::Frame<'_>,
     devices: &[Box<dyn Device>],
     state: &[DeviceUi],
