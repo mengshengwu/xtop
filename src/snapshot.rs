@@ -47,16 +47,28 @@ pub fn print_text(devices: &[Box<dyn Device>]) {
         let luid = s.static_info.adapter_luid.as_deref().unwrap_or("-");
         println!("[{kind}] {name} ({vendor}, luid={luid})  util={util}  mem={mem}");
         if !s.dynamic.processes.is_empty() {
-            println!("  {:>6}  {:<30}  {:>6}  {:>10}  {:>10}",
-                "PID", "Name", "Util", "Shared", "Dedic.");
+            println!(
+                "  {:>6}  {:<30}  {:>6}  {:>10}  {:>10}  {:>6}  {:>10}",
+                "PID", "Name", "GPU%", "Shared", "Dedic.", "CPU%", "Host",
+            );
             for p in s.dynamic.processes.iter().take(TOP_N_PROCS) {
+                let cpu = p
+                    .cpu_pct
+                    .map(|v| format!("{v:>5.1}%"))
+                    .unwrap_or_else(|| "     -".into());
+                let host = p
+                    .host_mem_bytes
+                    .map(fmt_mb)
+                    .unwrap_or_else(|| "-".into());
                 println!(
-                    "  {:>6}  {:<30}  {:>5.1}%  {:>10}  {:>10}",
+                    "  {:>6}  {:<30}  {:>5.1}%  {:>10}  {:>10}  {:>6}  {:>10}",
                     p.pid,
                     truncate(&p.name, 30),
                     p.util_pct,
                     fmt_mb(p.mem_shared),
                     fmt_mb(p.mem_dedicated),
+                    cpu,
+                    host,
                 );
             }
         }

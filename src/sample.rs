@@ -39,6 +39,12 @@ pub struct ProcessEntry {
     pub util_pct: f32,
     pub mem_shared: u64,
     pub mem_dedicated: u64,
+    /// Host CPU usage percentage (0..=100 * logical core count normalized to 100).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_pct: Option<f32>,
+    /// Host working-set (RAM) in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_mem_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

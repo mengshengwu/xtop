@@ -29,6 +29,7 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::core::Interface;
 
 use super::error::BackendError;
+use super::host_proc;
 use super::pdh::{AdapterMemoryQuery, EngineUtilQuery, ProcessMemoryQuery};
 use super::process_name;
 use super::wide::wide_to_string;
@@ -311,18 +312,23 @@ impl Device for WddmDevice {
         let mut all_pids: HashSet<u32> =
             per_pid_util.keys().copied().collect();
         all_pids.extend(per_pid_mem.keys().copied());
+        let pid_vec: Vec<u32> = all_pids.iter().copied().collect();
+        let host = host_proc::sample_batch(&pid_vec);
         let mut entries: Vec<ProcessEntry> = all_pids
             .into_iter()
             .map(|pid| {
                 let util = per_pid_util.get(&pid).copied().unwrap_or(0.0) as f32;
                 let (shared, dedicated) =
                     per_pid_mem.get(&pid).copied().unwrap_or((0, 0));
+                let h = host.get(&pid).copied().unwrap_or_default();
                 ProcessEntry {
                     pid,
                     name: process_name::resolve(pid),
                     util_pct: util.clamp(0.0, 100.0),
                     mem_shared: shared,
                     mem_dedicated: dedicated,
+                    cpu_pct: h.cpu_pct,
+                    host_mem_bytes: h.host_mem_bytes,
                 }
             })
             // Drop rows that contribute no signal.

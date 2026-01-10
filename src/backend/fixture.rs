@@ -92,11 +92,16 @@ fn build(scenario: Scenario) -> Vec<Box<dyn Device>> {
 
 fn typical_gpu() -> FixtureDevice {
     let procs = vec![
-        proc_entry(4242, "chrome.exe", 18.3, mib(512), mib(256)),
-        proc_entry(4300, "code.exe", 9.1, mib(310), mib(140)),
-        proc_entry(1860, "dwm.exe", 4.7, mib(180), mib(72)),
-        proc_entry(9001, "explorer.exe", 1.2, mib(64), mib(20)),
-        proc_entry(7777, "Spotify.exe", 0.8, mib(48), mib(12)),
+        proc_entry(4242, "chrome.exe", 18.3, mib(512), mib(256))
+            .with_host(12.4, mib(1536)),
+        proc_entry(4300, "code.exe", 9.1, mib(310), mib(140))
+            .with_host(4.8, mib(820)),
+        proc_entry(1860, "dwm.exe", 4.7, mib(180), mib(72))
+            .with_host(1.1, mib(210)),
+        proc_entry(9001, "explorer.exe", 1.2, mib(64), mib(20))
+            .with_host(0.4, mib(180)),
+        proc_entry(7777, "Spotify.exe", 0.8, mib(48), mib(12))
+            .with_host(0.2, mib(260)),
     ];
     FixtureDevice {
         kind: DeviceKind::Gpu,
@@ -124,8 +129,10 @@ fn typical_gpu() -> FixtureDevice {
 
 fn typical_npu() -> FixtureDevice {
     let procs = vec![
-        proc_entry(5555, "WindowsStudioEffects.exe", 62.0, mib(140), mib(90)),
-        proc_entry(6010, "LiveCaptions.exe", 12.4, mib(48), mib(30)),
+        proc_entry(5555, "WindowsStudioEffects.exe", 62.0, mib(140), mib(90))
+            .with_host(3.2, mib(220)),
+        proc_entry(6010, "LiveCaptions.exe", 12.4, mib(48), mib(30))
+            .with_host(0.9, mib(85)),
     ];
     FixtureDevice {
         kind: DeviceKind::Npu,
@@ -154,13 +161,16 @@ fn typical_npu() -> FixtureDevice {
 fn stress_gpu() -> FixtureDevice {
     let mut procs = Vec::new();
     for i in 0..20 {
-        procs.push(proc_entry(
-            10_000 + i,
-            &format!("worker_{i:02}.exe"),
-            99.0 - (i as f32) * 3.0,
-            mib(400 - i as u64 * 15),
-            mib(200 - i as u64 * 8),
-        ));
+        procs.push(
+            proc_entry(
+                10_000 + i,
+                &format!("worker_{i:02}.exe"),
+                99.0 - (i as f32) * 3.0,
+                mib(400 - i as u64 * 15),
+                mib(200 - i as u64 * 8),
+            )
+            .with_host(50.0 - (i as f32) * 2.0, mib(900 - i as u64 * 30)),
+        );
     }
     // One CJK-heavy name to exercise double-width truncation.
     procs[3] = proc_entry(
@@ -169,7 +179,8 @@ fn stress_gpu() -> FixtureDevice {
         88.0,
         mib(350),
         mib(180),
-    );
+    )
+    .with_host(30.0, mib(620));
 
     FixtureDevice {
         kind: DeviceKind::Gpu,
@@ -227,6 +238,20 @@ fn proc_entry(pid: u32, name: &str, util: f32, shared: u64, dedicated: u64) -> P
         util_pct: util,
         mem_shared: shared,
         mem_dedicated: dedicated,
+        cpu_pct: None,
+        host_mem_bytes: None,
+    }
+}
+
+trait WithHost {
+    fn with_host(self, cpu_pct: f32, mem: u64) -> Self;
+}
+
+impl WithHost for ProcessEntry {
+    fn with_host(mut self, cpu_pct: f32, mem: u64) -> Self {
+        self.cpu_pct = Some(cpu_pct);
+        self.host_mem_bytes = Some(mem);
+        self
     }
 }
 
