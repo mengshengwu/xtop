@@ -4,9 +4,11 @@ pub mod error;
 pub use error::BackendError;
 
 #[cfg(windows)]
+pub mod host_mem;
+#[cfg(windows)]
 mod host_proc;
 #[cfg(windows)]
-mod pdh;
+pub mod pdh;
 #[cfg(windows)]
 mod process_name;
 #[cfg(windows)]

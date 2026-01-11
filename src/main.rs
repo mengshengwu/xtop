@@ -58,6 +58,12 @@ struct Args {
     #[cfg(feature = "fixture")]
     #[arg(long, default_value_t = 5)]
     snapshot_top_n: usize,
+
+    /// Dump raw `\GPU Engine(*)\Utilization Percentage` rows for N ticks
+    /// and the computed per-device util, then exit. For diagnosing why the
+    /// TUI shows unexpected values.
+    #[arg(long, value_name = "TICKS")]
+    debug_engines: Option<usize>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -95,6 +101,10 @@ fn main() -> anyhow::Result<()> {
         let _ = d.refresh();
     }
 
+    if let Some(ticks) = args.debug_engines {
+        return run_debug_engines(&mut devices, ticks.max(1));
+    }
+
     if args.once {
         // Rate counters need two samples separated in time. probe()'s
         // initial collect + refresh()'s second collect are only milliseconds
@@ -114,4 +124,78 @@ fn main() -> anyhow::Result<()> {
     let ms = args.interval_ms.clamp(100, 99_900);
     ui::run(devices, Duration::from_millis(ms))?;
     Ok(())
+}
+
+#[cfg(windows)]
+fn run_debug_engines(
+    devices: &mut [Box<dyn backend::Device>],
+    ticks: usize,
+) -> anyhow::Result<()> {
+    use backend::pdh::EngineUtilQuery;
+    use std::collections::BTreeMap;
+
+    println!("Detected devices:");
+    for (i, d) in devices.iter().enumerate() {
+        let s = d.static_info();
+        println!(
+            "  [{i}] kind={:?}  name={}  luid={}",
+            d.kind(),
+            s.device_name,
+            s.adapter_luid.as_deref().unwrap_or("-"),
+        );
+    }
+    println!();
+
+    let mut q = EngineUtilQuery::open()?;
+    // Prime; first sample returns zeros but warms up the rate counters.
+    let _ = q.sample();
+
+    for t in 0..ticks {
+        std::thread::sleep(Duration::from_millis(500));
+        let rows = q.sample().unwrap_or_default();
+
+        // Aggregate per (luid, engtype) so the output stays compact.
+        let mut sums: BTreeMap<(String, String), f64> = BTreeMap::new();
+        let mut nonzero = 0usize;
+        for (meta, v) in &rows {
+            if *v <= 0.0 {
+                continue;
+            }
+            nonzero += 1;
+            let key = (
+                meta.luid.clone().unwrap_or_else(|| "-".into()),
+                meta.engtype.clone().unwrap_or_else(|| "-".into()),
+            );
+            *sums.entry(key).or_insert(0.0) += v;
+        }
+
+        println!(
+            "tick {t}: {} rows, {} non-zero",
+            rows.len(),
+            nonzero
+        );
+        for ((luid, engtype), sum) in &sums {
+            println!("  luid={luid}  engtype={engtype:<16}  sum={sum:>6.2}%");
+        }
+
+        // Also run the normal refresh() so the computed device util can be
+        // compared against the raw aggregation above.
+        for (i, d) in devices.iter_mut().enumerate() {
+            let _ = d.refresh();
+            println!(
+                "  device[{i}] computed util = {:>6.2}%",
+                d.dynamic().util_pct.unwrap_or(0.0)
+            );
+        }
+        println!();
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn run_debug_engines(
+    _devices: &mut [Box<dyn backend::Device>],
+    _ticks: usize,
+) -> anyhow::Result<()> {
+    anyhow::bail!("--debug-engines is only supported on Windows");
 }

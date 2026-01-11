@@ -21,7 +21,29 @@ pub fn render_scenario_to_string(
         .probe()
         .unwrap_or_default();
 
-    let (mut state, app) = ui::make_state(&devices, top_n);
+    let (mut state, mut app) = ui::make_state(&devices, top_n);
+
+    // Inject deterministic host-side signals so snapshot tests exercise the
+    // RAM strip + CPU panel without touching real PDH / MEMORYSTATUSEX.
+    app.host_mem.set(
+        gib(24),           // ram used
+        gib(64),           // ram total
+        gib(2),             // swap used
+        gib(4),             // swap total
+    );
+    let cores: Vec<f32> = (0..12)
+        .map(|i| 10.0 + (i as f32) * 4.0)
+        .collect();
+    for t in 0..warmup {
+        // Slight drift across warmup frames so the chart isn't flat.
+        let total = 25.0 + (t as f32) * 0.5;
+        let tick_cores: Vec<f32> = cores
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (*v + (t as f32) * (i as f32 + 1.0) * 0.1) % 100.0)
+            .collect();
+        app.cpu.push(total.min(100.0), &tick_cores);
+    }
 
     for _ in 0..warmup {
         for (d, s) in devices.iter_mut().zip(state.iter_mut()) {
@@ -54,6 +76,10 @@ pub fn buffer_to_string(buf: &Buffer) -> String {
         out.push('\n');
     }
     out
+}
+
+fn gib(n: u64) -> u64 {
+    n * (1u64 << 30)
 }
 
 pub fn parse_size(s: &str) -> Option<(u16, u16)> {

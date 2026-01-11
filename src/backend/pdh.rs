@@ -315,6 +315,25 @@ impl ProcessMemoryQuery {
     }
 }
 
+/// `\Processor Information(*)\% Processor Time` — per-logical-core CPU usage.
+///
+/// PDH instance names look like `"0,0"` / `"0,1"` / ... / `"_Total"` and
+/// one `"<NUMA node>,_Total"` per group. We expose the raw (name, value)
+/// rows and leave classification to the caller.
+pub struct CpuQuery(pub WildcardCounter);
+
+impl CpuQuery {
+    pub fn open() -> Result<Self, BackendError> {
+        Ok(Self(WildcardCounter::open(
+            r"\Processor Information(*)\% Processor Time",
+        )?))
+    }
+
+    pub fn sample(&mut self) -> Result<Vec<(String, f64)>, BackendError> {
+        self.0.sample()
+    }
+}
+
 fn luid_from_instance(name: &str) -> Option<String> {
     parse_engine_instance(name).luid
 }
