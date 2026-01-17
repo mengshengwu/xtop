@@ -2,4 +2,27 @@
 source: src/snapshot_render.rs
 expression: "render(Scenario::Empty, 80, 24, 5)"
 ---
-No devices detected.
+┌ xtop  GPU / NPU / CPU top ───────────────────────────────────────────────────┐
+│No devices detected.                                                          │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└─────────── q/Esc quit  +/- rows  F6 sort  click header/CPU legend ───────────┘

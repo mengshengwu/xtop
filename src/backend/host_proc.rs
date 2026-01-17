@@ -7,19 +7,23 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::SystemInformation::GetSystemInfo;
 use windows::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
 struct Prev {
     at: Instant,
     cpu_100ns: u64,
 }
+
+/// Entries older than this are evicted each tick. Must be longer than the
+/// longest plausible sampling interval so normal cadences never lose prev.
+const PREV_TTL: Duration = Duration::from_secs(30);
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -46,8 +50,11 @@ pub struct HostSample {
     pub host_mem_bytes: Option<u64>,
 }
 
-/// Sample CPU% + working set for `pids`. Evicts cache entries that aren't in
-/// `pids`, so callers should pass every live pid they care about each tick.
+/// Sample CPU% + working set for `pids`. The prev cache is shared across
+/// all callers (GPU + NPU device both call this each tick with disjoint pid
+/// sets), so we must NOT evict based on "pids we didn't touch this round" —
+/// that would wipe GPU's prev when NPU samples and vice versa, and CPU%
+/// would be stuck at None forever. Instead we age out entries by timestamp.
 pub fn sample_batch(pids: &[u32]) -> HashMap<u32, HostSample> {
     let mut guard = STATE.lock().unwrap();
     let state = guard.get_or_insert_with(State::new);
@@ -60,9 +67,11 @@ pub fn sample_batch(pids: &[u32]) -> HashMap<u32, HostSample> {
         out.insert(pid, sample);
     }
 
-    // Drop prev entries for pids we didn't touch this round.
-    let alive: std::collections::HashSet<u32> = pids.iter().copied().collect();
-    state.prev.retain(|pid, _| alive.contains(pid));
+    // Age-based eviction: drop any pid whose last update is stale. Dead pids
+    // get cleaned up naturally once they stop being sampled.
+    state
+        .prev
+        .retain(|_, prev| now.saturating_duration_since(prev.at) < PREV_TTL);
 
     out
 }
@@ -72,13 +81,11 @@ fn measure(pid: u32, state: &mut State, now: Instant) -> HostSample {
     if pid == 0 || pid == 4 {
         return HostSample::default();
     }
-    let handle = unsafe {
-        OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
-            false,
-            pid,
-        )
-    };
+    // PROCESS_QUERY_LIMITED_INFORMATION alone is enough for both
+    // GetProcessTimes and (Win8.1+) GetProcessMemoryInfo. Keeping the
+    // permissions tight lets us open more of the protected system
+    // processes without needing admin.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
     let handle: HANDLE = match handle {
         Ok(h) if !h.is_invalid() => h,
         _ => return HostSample::default(),

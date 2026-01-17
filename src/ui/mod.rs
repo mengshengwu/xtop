@@ -5,7 +5,10 @@ use std::{
 };
 
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEventKind},
+    event::{
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, MouseButton,
+        MouseEventKind,
+    },
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
@@ -20,7 +23,7 @@ use ratatui::{
 };
 
 use crate::backend::Device;
-use crate::sample::{DeviceKind, ProcessEntry};
+use crate::sample::DeviceKind;
 
 const HISTORY_LEN: usize = 120;
 const TOP_N_MIN: usize = 0;
@@ -106,6 +109,8 @@ impl HostMemUi {
 pub(crate) enum SortCol {
     Gpu,
     GpuMem,
+    Npu,
+    NpuMem,
     Cpu,
     HostMem,
 }
@@ -113,12 +118,38 @@ pub(crate) enum SortCol {
 impl SortCol {
     fn next(self) -> Self {
         match self {
-            SortCol::Gpu => SortCol::GpuMem,
-            SortCol::GpuMem => SortCol::Cpu,
             SortCol::Cpu => SortCol::HostMem,
             SortCol::HostMem => SortCol::Gpu,
+            SortCol::Gpu => SortCol::GpuMem,
+            SortCol::GpuMem => SortCol::Npu,
+            SortCol::Npu => SortCol::NpuMem,
+            SortCol::NpuMem => SortCol::Cpu,
         }
     }
+}
+
+/// Which CPU trace the user has focused. `All` is the default: every core is
+/// drawn. Any other variant hides the rest.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CpuFocus {
+    All,
+    /// Average of all cores — synthesized at render time.
+    Avg,
+    /// Currently-most-loaded core — also synthesized at render time.
+    Max,
+    /// Specific logical core by index.
+    Core(usize),
+}
+
+/// Hit-test regions populated by the render pass; consumed by the event loop
+/// on the next mouse click. Using rectangles keeps render/event decoupled —
+/// render owns layout, the loop just does pt-in-rect tests.
+#[derive(Default, Clone)]
+pub(crate) struct ClickMap {
+    /// Rect per sort column header cell, in the order they appear.
+    pub(crate) sort_headers: Vec<(SortCol, Rect)>,
+    /// Rect per row of the CPU legend.
+    pub(crate) cpu_legend: Vec<(CpuFocus, Rect)>,
 }
 
 pub(crate) struct AppState {
@@ -127,6 +158,8 @@ pub(crate) struct AppState {
     pub(crate) sort: SortCol,
     pub(crate) cpu: CpuUi,
     pub(crate) host_mem: HostMemUi,
+    pub(crate) cpu_focus: CpuFocus,
+    pub(crate) click_map: std::cell::RefCell<ClickMap>,
 }
 
 pub(crate) fn make_state(
@@ -139,9 +172,11 @@ pub(crate) fn make_state(
         AppState {
             top_n,
             sample_interval_secs: DEFAULT_SAMPLE_INTERVAL_SECS,
-            sort: SortCol::Gpu,
+            sort: SortCol::Cpu,
             cpu: CpuUi::new(),
             host_mem: HostMemUi::default(),
+            cpu_focus: CpuFocus::All,
+            click_map: std::cell::RefCell::new(ClickMap::default()),
         },
     )
 }
@@ -178,7 +213,7 @@ fn push_bounded_f32(q: &mut VecDeque<f32>, v: f32) {
 pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
@@ -221,32 +256,60 @@ pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<
         let remaining = interval.saturating_sub(last_tick.elapsed());
         let poll_dur = remaining.min(Duration::from_millis(100));
         if event::poll(poll_dur)? {
-            if let Event::Key(k) = event::read()? {
-                if k.kind == KeyEventKind::Press {
-                    match k.code {
-                        KeyCode::Char('q') | KeyCode::Esc => break Ok(()),
-                        KeyCode::Char('+') | KeyCode::Char('=') => {
-                            if app.top_n < TOP_N_MAX {
-                                app.top_n += 1;
-                            }
+            match event::read()? {
+                Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
+                    KeyCode::Char('q') | KeyCode::Esc => break Ok(()),
+                    KeyCode::Char('+') | KeyCode::Char('=') => {
+                        if app.top_n < TOP_N_MAX {
+                            app.top_n += 1;
                         }
-                        KeyCode::Char('-') | KeyCode::Char('_') => {
-                            if app.top_n > TOP_N_MIN {
-                                app.top_n -= 1;
-                            }
-                        }
-                        KeyCode::F(6) => app.sort = app.sort.next(),
-                        _ => {}
                     }
+                    KeyCode::Char('-') | KeyCode::Char('_') => {
+                        if app.top_n > TOP_N_MIN {
+                            app.top_n -= 1;
+                        }
+                    }
+                    KeyCode::F(6) => app.sort = app.sort.next(),
+                    _ => {}
+                },
+                Event::Mouse(m) if matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) => {
+                    handle_click(&mut app, m.column, m.row);
                 }
+                _ => {}
             }
         }
     };
 
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
     terminal.show_cursor()?;
     result
+}
+
+fn handle_click(app: &mut AppState, x: u16, y: u16) {
+    let click_map = app.click_map.borrow();
+    for (col, rect) in &click_map.sort_headers {
+        if rect_contains(*rect, x, y) {
+            app.sort = *col;
+            return;
+        }
+    }
+    for (focus, rect) in &click_map.cpu_legend {
+        if rect_contains(*rect, x, y) {
+            // Second click on the same row restores the "All" default so the
+            // interaction feels toggle-able.
+            app.cpu_focus = if app.cpu_focus == *focus {
+                CpuFocus::All
+            } else {
+                *focus
+            };
+            return;
+        }
+    }
+}
+
+fn rect_contains(r: Rect, x: u16, y: u16) -> bool {
+    x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
 }
 
 /// Separate the `_Total` row from per-core rows. PDH emits instance names
@@ -281,7 +344,45 @@ pub(crate) fn render(
     state: &[DeviceUi],
     app: &AppState,
 ) {
-    let area = f.area();
+    // Reset click-hit regions; the rest of this frame's render pass will
+    // re-populate them. Kept in RefCell because render takes &AppState.
+    {
+        let mut cm = app.click_map.borrow_mut();
+        cm.sort_headers.clear();
+        cm.cpu_legend.clear();
+    }
+
+    let full = f.area();
+
+    // Outer frame + key-binding help. The title sits top-left, the help
+    // sits bottom-centered so it doubles as an always-visible cheatsheet.
+    let title = Line::from(vec![
+        Span::styled(
+            " xtop ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" GPU / NPU / CPU top "),
+    ]);
+    let help = Line::from(vec![
+        Span::styled(" q/Esc", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" quit  "),
+        Span::styled("+/-", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" rows  "),
+        Span::styled("F6", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" sort  "),
+        Span::styled("click", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" header/CPU legend "),
+    ]);
+    let outer = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::DarkGray))
+        .title(title)
+        .title_bottom(help.centered());
+    let area = outer.inner(full);
+    f.render_widget(outer, full);
 
     if devices.is_empty() {
         f.render_widget(
@@ -336,7 +437,7 @@ pub(crate) fn render(
 
     if app.top_n > 0 {
         let rows = collect_rows(devices, app.sort);
-        render_unified_process_table(f, table_area, &rows, app.top_n, app.sort);
+        render_unified_process_table(f, table_area, &rows, app.top_n, app.sort, &app.click_map);
     }
 }
 
@@ -438,10 +539,11 @@ fn render_stats(f: &mut ratatui::Frame<'_>, area: Rect, device: &dyn Device) {
 fn render_bars(f: &mut ratatui::Frame<'_>, area: Rect, device: &dyn Device) {
     let dyn_info = device.dynamic();
     let util = dyn_info.util_pct.unwrap_or(0.0).clamp(0.0, 100.0);
-    let util_text = dyn_info
-        .util_pct
-        .map(|v| format!("{v:.0}%"))
-        .unwrap_or_else(|| "N/A".into());
+    let util_text = match (dyn_info.util_pct, dyn_info.util_eff_pct) {
+        (Some(u), Some(eff)) => format!("{u:.0}%(eff {eff:.0}%)"),
+        (Some(u), None) => format!("{u:.0}%"),
+        _ => "N/A".into(),
+    };
 
     let (mem_frac, mem_text) = match (dyn_info.mem_used, dyn_info.mem_total) {
         (Some(u), Some(t)) if t > 0 => (
@@ -624,7 +726,7 @@ fn render_chart(
 
     let chart = Chart::new(datasets)
         .block(Block::default().borders(Borders::ALL))
-        .hidden_legend_constraints((Constraint::Percentage(50), Constraint::Percentage(90)))
+        .legend_position(None)
         .x_axis(
             Axis::default()
                 .style(Style::default().fg(Color::DarkGray))
@@ -644,6 +746,43 @@ fn render_chart(
                 ]),
         );
     f.render_widget(chart, area);
+
+    // Overlay inline dataset labels in the chart's top-left corner — cheaper
+    // visual real estate than ratatui's boxed legend, and matches the nvtop
+    // screenshot style (plain "GPU0 %" / "GPU0 mem%" over the plot).
+    let mut labels: Vec<(&'static str, Color)> = vec![
+        (util_label, Color::Cyan),
+        (mem_label, Color::Yellow),
+    ];
+    if has_temp {
+        labels.push(("Temp C", Color::Red));
+    }
+    if has_power {
+        labels.push(("Power W", Color::Green));
+    }
+    // The chart border eats a row + column; labels sit just inside.
+    for (i, (label, color)) in labels.iter().enumerate() {
+        let y = area.y + 1 + i as u16;
+        if y >= area.y + area.height.saturating_sub(1) {
+            break;
+        }
+        let label_area = Rect {
+            x: area.x + 5, // clear the left-axis "100" label
+            y,
+            width: area.width.saturating_sub(6).min(label.len() as u16 + 1),
+            height: 1,
+        };
+        if label_area.width == 0 {
+            continue;
+        }
+        f.render_widget(
+            Paragraph::new(Span::styled(
+                (*label).to_string(),
+                Style::default().fg(*color).add_modifier(Modifier::BOLD),
+            )),
+            label_area,
+        );
+    }
 }
 
 fn to_points(q: &VecDeque<u64>) -> Vec<(f64, f64)> {
@@ -653,52 +792,94 @@ fn to_points(q: &VecDeque<u64>) -> Vec<(f64, f64)> {
         .collect()
 }
 
-struct RowRef<'a> {
-    device_index: usize,
-    device_kind: DeviceKind,
-    entry: &'a ProcessEntry,
+/// One merged row per PID. GPU / NPU contributions are split into separate
+/// columns — a process that uses both shows its real load on each device
+/// without us summing or dropping data.
+struct RowRef {
+    pid: u32,
+    name: String,
+    gpu_util: f32,
+    gpu_mem: u64,
+    npu_util: f32,
+    npu_mem: u64,
+    cpu_pct: Option<f32>,
+    host_mem_bytes: Option<u64>,
 }
 
-fn collect_rows<'a>(devices: &'a [Box<dyn Device>], sort: SortCol) -> Vec<RowRef<'a>> {
-    let mut rows: Vec<RowRef<'a>> = devices
-        .iter()
-        .enumerate()
-        .flat_map(|(i, d)| {
-            d.dynamic().processes.iter().map(move |e| RowRef {
-                device_index: i,
-                device_kind: d.kind(),
-                entry: e,
-            })
-        })
-        .collect();
+fn collect_rows(devices: &[Box<dyn Device>], sort: SortCol) -> Vec<RowRef> {
+    use std::collections::HashMap;
+    let mut by_pid: HashMap<u32, RowRef> = HashMap::new();
+    for d in devices.iter() {
+        let kind = d.kind();
+        for e in &d.dynamic().processes {
+            let slot = by_pid.entry(e.pid).or_insert_with(|| RowRef {
+                pid: e.pid,
+                name: e.name.clone(),
+                gpu_util: 0.0,
+                gpu_mem: 0,
+                npu_util: 0.0,
+                npu_mem: 0,
+                cpu_pct: None,
+                host_mem_bytes: None,
+            });
+            let mem = e.mem_shared + e.mem_dedicated;
+            match kind {
+                DeviceKind::Gpu => {
+                    // If a pid happens to appear on two GPUs, accumulate —
+                    // that's the "total GPU load this process imposes".
+                    slot.gpu_util += e.util_pct;
+                    slot.gpu_mem += mem;
+                }
+                DeviceKind::Npu => {
+                    slot.npu_util += e.util_pct;
+                    slot.npu_mem += mem;
+                }
+            }
+            // CPU% / host mem are device-independent; first-non-None wins.
+            if slot.cpu_pct.is_none() {
+                slot.cpu_pct = e.cpu_pct;
+            }
+            if slot.host_mem_bytes.is_none() {
+                slot.host_mem_bytes = e.host_mem_bytes;
+            }
+        }
+    }
+
+    let mut rows: Vec<RowRef> = by_pid.into_values().collect();
     rows.sort_by(|a, b| {
         let primary = match sort {
             SortCol::Gpu => b
-                .entry
-                .util_pct
-                .partial_cmp(&a.entry.util_pct)
+                .gpu_util
+                .partial_cmp(&a.gpu_util)
                 .unwrap_or(std::cmp::Ordering::Equal),
-            SortCol::GpuMem => (b.entry.mem_shared + b.entry.mem_dedicated)
-                .cmp(&(a.entry.mem_shared + a.entry.mem_dedicated)),
+            SortCol::GpuMem => b.gpu_mem.cmp(&a.gpu_mem),
+            SortCol::Npu => b
+                .npu_util
+                .partial_cmp(&a.npu_util)
+                .unwrap_or(std::cmp::Ordering::Equal),
+            SortCol::NpuMem => b.npu_mem.cmp(&a.npu_mem),
             SortCol::Cpu => b
-                .entry
                 .cpu_pct
                 .unwrap_or(0.0)
-                .partial_cmp(&a.entry.cpu_pct.unwrap_or(0.0))
+                .partial_cmp(&a.cpu_pct.unwrap_or(0.0))
                 .unwrap_or(std::cmp::Ordering::Equal),
             SortCol::HostMem => b
-                .entry
                 .host_mem_bytes
                 .unwrap_or(0)
-                .cmp(&a.entry.host_mem_bytes.unwrap_or(0)),
+                .cmp(&a.host_mem_bytes.unwrap_or(0)),
         };
-        // Stable secondary on gpu_util so ties look reasonable.
-        primary.then_with(|| {
-            b.entry
-                .util_pct
-                .partial_cmp(&a.entry.util_pct)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
+        // Secondary: whichever of gpu/npu the user isn't sorting on — keeps
+        // ties from jittering on low-activity systems.
+        // Tertiary: PID. Hash-map-derived input order is non-deterministic,
+        // so equal-ranked rows would shuffle every frame without a stable
+        // final key.
+        primary
+            .then_with(|| {
+                (b.gpu_util + b.npu_util)
+                    .partial_cmp(&(a.gpu_util + a.npu_util))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.pid.cmp(&b.pid))
     });
     rows
 }
@@ -706,17 +887,22 @@ fn collect_rows<'a>(devices: &'a [Box<dyn Device>], sort: SortCol) -> Vec<RowRef
 fn render_unified_process_table(
     f: &mut ratatui::Frame<'_>,
     area: Rect,
-    rows: &[RowRef<'_>],
+    rows: &[RowRef],
     top_n: usize,
     sort: SortCol,
+    click_map: &std::cell::RefCell<ClickMap>,
 ) {
-    // Header row: flat green banner. The active sort column is emphasized
-    // via reverse video so it reads as "selected" without a second color.
+    // Header row: flat green banner. The active sort column is painted on a
+    // blue background so it reads as "selected" at a glance (matches the
+    // reference nvtop screenshot).
     let base_header = Style::default()
         .fg(Color::Black)
         .bg(Color::Green)
         .add_modifier(Modifier::BOLD);
-    let active_header = base_header.add_modifier(Modifier::REVERSED);
+    let active_header = Style::default()
+        .fg(Color::White)
+        .bg(Color::Blue)
+        .add_modifier(Modifier::BOLD);
 
     let mk_hdr = |name: &'static str, col: Option<SortCol>| {
         let style = match col {
@@ -727,57 +913,91 @@ fn render_unified_process_table(
     };
     let header = Row::new(vec![
         mk_hdr("PID", None),
-        mk_hdr("DEV", None),
-        mk_hdr("TYPE", None),
-        mk_hdr("GPU%", Some(SortCol::Gpu)),
-        mk_hdr("GPU MEM", Some(SortCol::GpuMem)),
         mk_hdr("CPU%", Some(SortCol::Cpu)),
         mk_hdr("HOST MEM", Some(SortCol::HostMem)),
+        mk_hdr("GPU%", Some(SortCol::Gpu)),
+        mk_hdr("GPU MEM", Some(SortCol::GpuMem)),
+        mk_hdr("NPU%", Some(SortCol::Npu)),
+        mk_hdr("NPU MEM", Some(SortCol::NpuMem)),
         mk_hdr("Command", None),
     ])
     .style(base_header);
+
+    // A zero-util/zero-mem cell is shown as "-" rather than "0.0" / "0Mi" to
+    // keep the signal-to-noise high when a process only hits one device.
+    let dash_pct = |v: f32| {
+        if v <= 0.0 {
+            "   -".to_string()
+        } else {
+            format!("{v:>4.1}")
+        }
+    };
+    let dash_mem = |v: u64| {
+        if v == 0 {
+            "-".to_string()
+        } else {
+            fmt_gi(v)
+        }
+    };
 
     let body: Vec<Row> = rows
         .iter()
         .take(top_n)
         .map(|r| {
-            let p = r.entry;
-            let type_label = match r.device_kind {
-                DeviceKind::Gpu => "GPU",
-                DeviceKind::Npu => "NPU",
-            };
-            let gpu_mem = p.mem_shared + p.mem_dedicated;
-            let cpu = p
+            let cpu = r
                 .cpu_pct
                 .map(|v| format!("{v:>4.1}"))
-                .unwrap_or_else(|| "  -".into());
-            let host_mem = p
+                .unwrap_or_else(|| "   -".into());
+            let host_mem = r
                 .host_mem_bytes
                 .map(fmt_gi)
                 .unwrap_or_else(|| "-".into());
             Row::new(vec![
-                Cell::from(p.pid.to_string()),
-                Cell::from(r.device_index.to_string()),
-                Cell::from(type_label.to_string()),
-                Cell::from(format!("{:>5.1}", p.util_pct)),
-                Cell::from(fmt_gi(gpu_mem)),
+                Cell::from(r.pid.to_string()),
                 Cell::from(cpu),
                 Cell::from(host_mem),
-                Cell::from(p.name.clone()),
+                Cell::from(dash_pct(r.gpu_util)),
+                Cell::from(dash_mem(r.gpu_mem)),
+                Cell::from(dash_pct(r.npu_util)),
+                Cell::from(dash_mem(r.npu_mem)),
+                Cell::from(r.name.clone()),
             ])
         })
         .collect();
 
     let widths = [
         Constraint::Length(7),  // PID
-        Constraint::Length(4),  // DEV
-        Constraint::Length(5),  // TYPE
-        Constraint::Length(6),  // GPU%
-        Constraint::Length(9),  // GPU MEM
-        Constraint::Length(6),  // CPU%
+        Constraint::Length(5),  // CPU%
         Constraint::Length(9),  // HOST MEM
+        Constraint::Length(5),  // GPU%
+        Constraint::Length(8),  // GPU MEM
+        Constraint::Length(5),  // NPU%
+        Constraint::Length(8),  // NPU MEM
         Constraint::Fill(1),    // Command
     ];
+
+    // Record header hit rects BEFORE rendering so the layout split uses the
+    // same widths list Table will use internally.
+    if area.height > 0 {
+        let header_row = Rect { x: area.x, y: area.y, width: area.width, height: 1 };
+        let cols = Layout::horizontal(widths).spacing(1).split(header_row);
+        let mut map = click_map.borrow_mut();
+        // cols order must match the header cells declared above.
+        let sortable: [(usize, SortCol); 6] = [
+            (1, SortCol::Cpu),
+            (2, SortCol::HostMem),
+            (3, SortCol::Gpu),
+            (4, SortCol::GpuMem),
+            (5, SortCol::Npu),
+            (6, SortCol::NpuMem),
+        ];
+        for (idx, col) in sortable {
+            if let Some(r) = cols.get(idx) {
+                map.sort_headers.push((col, *r));
+            }
+        }
+    }
+
     let table = Table::new(body, widths)
         .header(header)
         .style(Style::default().fg(Color::White));
@@ -864,31 +1084,86 @@ fn render_cpu_chart(f: &mut ratatui::Frame<'_>, area: Rect, app: &AppState) {
         .map(|q| to_points(q))
         .collect();
 
+    // Avg / Max series synthesized from per-core history so "focus Avg/Max"
+    // gets a real trace. We walk each history column at the same index.
+    let series_len = per_core_pts
+        .first()
+        .map(|v| v.len())
+        .unwrap_or(0);
+    let avg_pts: Vec<(f64, f64)> = (0..series_len)
+        .map(|i| {
+            let sum: f64 = per_core_pts.iter().map(|pts| pts[i].1).sum();
+            (i as f64, sum / per_core_pts.len().max(1) as f64)
+        })
+        .collect();
+    let max_pts: Vec<(f64, f64)> = (0..series_len)
+        .map(|i| {
+            let m = per_core_pts
+                .iter()
+                .map(|pts| pts[i].1)
+                .fold(0.0_f64, f64::max);
+            (i as f64, m)
+        })
+        .collect();
+
     let palette = core_palette();
-    let mut datasets = Vec::with_capacity(per_core_pts.len() + 1);
+    let focus = app.cpu_focus;
+    let mut datasets: Vec<Dataset> = Vec::with_capacity(per_core_pts.len() + 3);
+
+    let show_core = |i: usize| match focus {
+        CpuFocus::All => true,
+        CpuFocus::Core(ci) => ci == i,
+        _ => false,
+    };
     for (i, pts) in per_core_pts.iter().enumerate() {
+        if show_core(i) {
+            datasets.push(
+                Dataset::default()
+                    .name("")
+                    .marker(symbols::Marker::Braille)
+                    .graph_type(GraphType::Line)
+                    .style(Style::default().fg(palette[i % palette.len()]))
+                    .data(pts.as_slice()),
+            );
+        }
+    }
+    // Draw the focused synthetic series (Avg/Max) only when explicitly
+    // focused — otherwise per-core + total already cover the picture.
+    if matches!(focus, CpuFocus::Avg) {
         datasets.push(
             Dataset::default()
                 .name("")
                 .marker(symbols::Marker::Braille)
                 .graph_type(GraphType::Line)
-                .style(Style::default().fg(palette[i % palette.len()]))
-                .data(pts.as_slice()),
+                .style(Style::default().fg(Color::Red).add_modifier(Modifier::BOLD))
+                .data(&avg_pts),
         );
     }
-    // "All" drawn last, heavy white on top.
-    datasets.push(
-        Dataset::default()
-            .name("")
-            .marker(symbols::Marker::Braille)
-            .graph_type(GraphType::Line)
-            .style(
-                Style::default()
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .data(&total_pts),
-    );
+    if matches!(focus, CpuFocus::Max) {
+        datasets.push(
+            Dataset::default()
+                .name("")
+                .marker(symbols::Marker::Braille)
+                .graph_type(GraphType::Line)
+                .style(Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD))
+                .data(&max_pts),
+        );
+    }
+    if matches!(focus, CpuFocus::All) {
+        // "All" drawn last, heavy white on top.
+        datasets.push(
+            Dataset::default()
+                .name("")
+                .marker(symbols::Marker::Braille)
+                .graph_type(GraphType::Line)
+                .style(
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
+                )
+                .data(&total_pts),
+        );
+    }
 
     let history_span_s = (HISTORY_LEN.saturating_sub(1) as u64) * app.sample_interval_secs;
     let x_labels = vec![
@@ -927,6 +1202,7 @@ fn render_cpu_legend(f: &mut ratatui::Frame<'_>, area: Rect, app: &AppState) {
     }
     let palette = core_palette();
     let cpu = &app.cpu;
+    let focus = app.cpu_focus;
 
     let avg = if cpu.last_per_core.is_empty() {
         0.0
@@ -939,55 +1215,56 @@ fn render_cpu_legend(f: &mut ratatui::Frame<'_>, area: Rect, app: &AppState) {
         .copied()
         .fold(0.0_f32, f32::max);
 
-    let mut lines: Vec<Line> = Vec::new();
-    let label_style = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
-    let val_style = Style::default().fg(Color::Cyan);
-    lines.push(Line::from(vec![
-        Span::styled("CPU", label_style),
-        Span::raw("   "),
-        Span::styled("Use", val_style),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled(
-            "All",
-            Style::default().fg(Color::White).add_modifier(Modifier::REVERSED),
-        ),
-        Span::raw("  "),
-        Span::styled(
-            format!("{:>3.0}%", cpu.last_total),
-            Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
-        ),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled("Avg", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
-        Span::raw("  "),
-        Span::styled(format!("{avg:>3.0}%"), Style::default().fg(Color::Red)),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled("Max", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
-        Span::raw("  "),
-        Span::styled(format!("{max:>3.0}%"), Style::default().fg(Color::Magenta)),
-    ]));
+    // Render block first so we can compute the inner rect for hit-testing.
+    let block = Block::default().borders(Borders::ALL);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.height == 0 || inner.width == 0 {
+        return;
+    }
+
+    // Each entry: (text, color, focus this click selects, is-clickable).
+    let mut entries: Vec<(String, Color, Option<CpuFocus>)> = Vec::new();
+    entries.push(("CPU   Use".into(), Color::Cyan, None));
+    entries.push((
+        format!("All  {:>3.0}%", cpu.last_total),
+        Color::White,
+        Some(CpuFocus::All),
+    ));
+    entries.push((format!("Avg  {avg:>3.0}%"), Color::Red, Some(CpuFocus::Avg)));
+    entries.push((format!("Max  {max:>3.0}%"), Color::Magenta, Some(CpuFocus::Max)));
     for (i, v) in cpu.last_per_core.iter().enumerate() {
         let color = palette[i % palette.len()];
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!("CPU{:<2}", i + 1),
-                Style::default().fg(color).add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(" "),
-            Span::styled(format!("{v:>3.0}%"), Style::default().fg(color)),
-        ]));
+        entries.push((
+            format!("CPU{:<2} {v:>3.0}%", i + 1),
+            color,
+            Some(CpuFocus::Core(i)),
+        ));
     }
-    let block = Block::default().borders(Borders::ALL);
-    // Truncate to the visible region instead of letting ratatui clip mid-line
-    // — Paragraph by itself doesn't scroll; we manually shrink.
-    let inner_height = area.height.saturating_sub(2) as usize;
-    if lines.len() > inner_height && inner_height > 0 {
-        lines.truncate(inner_height);
+
+    let visible = (inner.height as usize).min(entries.len());
+    let mut map = app.click_map.borrow_mut();
+    for (row_idx, (text, color, target)) in entries.iter().enumerate().take(visible) {
+        let y = inner.y + row_idx as u16;
+        let rect = Rect {
+            x: inner.x,
+            y,
+            width: inner.width,
+            height: 1,
+        };
+        let selected = match (target, focus) {
+            (Some(t), f) if *t == f => true,
+            _ => false,
+        };
+        let mut style = Style::default().fg(*color).add_modifier(Modifier::BOLD);
+        if selected {
+            style = style.bg(Color::Blue).fg(Color::White);
+        }
+        f.render_widget(Paragraph::new(Span::styled(text.clone(), style)), rect);
+        if let Some(t) = target {
+            map.cpu_legend.push((*t, rect));
+        }
     }
-    let paragraph = Paragraph::new(lines).block(block);
-    f.render_widget(paragraph, area);
 }
 
 fn core_palette() -> &'static [Color] {
