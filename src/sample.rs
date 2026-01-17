@@ -20,11 +20,6 @@ pub struct StaticInfo {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct DynamicInfo {
     pub util_pct: Option<f32>,
-    /// "Effective" utilization: the most-loaded single engine's percentage,
-    /// i.e. what Task Manager shows as "GPU %". `util_pct` sums across
-    /// engines and can exceed this when multiple pipelines are active.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub util_eff_pct: Option<f32>,
     pub mem_used: Option<u64>,
     pub mem_total: Option<u64>,
     pub clock_mhz: Option<u32>,

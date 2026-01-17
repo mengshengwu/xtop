@@ -114,7 +114,6 @@ fn typical_gpu() -> FixtureDevice {
         },
         dynamic: DynamicInfo {
             util_pct: Some(34.0),
-            util_eff_pct: Some(22.0),
             mem_used: Some(gib_frac(2.3)),
             mem_total: Some(gib(8)),
             clock_mhz: Some(1250),
@@ -146,7 +145,6 @@ fn typical_npu() -> FixtureDevice {
         },
         dynamic: DynamicInfo {
             util_pct: Some(74.5),
-            util_eff_pct: Some(74.5),
             mem_used: Some(mib(360)),
             mem_total: Some(gib(2)),
             clock_mhz: None,
@@ -195,7 +193,6 @@ fn stress_gpu() -> FixtureDevice {
         },
         dynamic: DynamicInfo {
             util_pct: Some(100.0),
-            util_eff_pct: Some(98.0),
             mem_used: Some(gib_frac(7.9)),
             mem_total: Some(gib(8)),
             clock_mhz: Some(1500),
@@ -221,7 +218,6 @@ fn edge_device() -> FixtureDevice {
         },
         dynamic: DynamicInfo {
             util_pct: None,
-            util_eff_pct: None,
             mem_used: Some(mib(128)),
             mem_total: None,
             clock_mhz: None,

@@ -256,33 +256,27 @@ impl Device for WddmDevice {
             .unwrap_or_default();
 
         // Device-level util: sum engines-of-interest across every process on
-        // this LUID. Also track per-engtype totals so we can surface the
-        // most-loaded engine (Task Manager's "GPU %" definition).
+        // this LUID.
         let mut device_util: f64 = 0.0;
-        let mut per_engtype: HashMap<String, f64> = HashMap::new();
+        // Per-process util: sum engines-of-interest per pid.
         let mut per_pid_util: HashMap<u32, f64> = HashMap::new();
         for (meta, v) in &engine_rows {
             if meta.luid.as_deref() != Some(self.luid.as_str()) {
                 continue;
             }
-            let engtype = match &meta.engtype {
-                Some(e) if self.engine_types_of_interest.iter().any(|w| w == e) => e,
-                _ => continue,
+            let matches = match &meta.engtype {
+                Some(e) => self.engine_types_of_interest.iter().any(|w| w == e),
+                None => false,
             };
+            if !matches {
+                continue;
+            }
             device_util += v;
-            *per_engtype.entry(engtype.clone()).or_insert(0.0) += v;
             if let Some(pid) = meta.pid {
                 *per_pid_util.entry(pid).or_insert(0.0) += v;
             }
         }
         self.dynamic.util_pct = Some((device_util.clamp(0.0, 100.0)) as f32);
-        self.dynamic.util_eff_pct = per_engtype
-            .values()
-            .copied()
-            .fold(None, |acc: Option<f64>, v| {
-                Some(acc.map_or(v, |a| a.max(v)))
-            })
-            .map(|v| v.clamp(0.0, 100.0) as f32);
 
         // Device-level memory.
         if let Some(m) = &self.mem_query {
