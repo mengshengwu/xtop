@@ -107,24 +107,68 @@ impl HostMemUi {
 /// Columns the unified process table can be sorted on. F6 cycles through.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SortCol {
+    Pid,
+    Cpu,
+    HostMem,
     Gpu,
     GpuMem,
     Npu,
     NpuMem,
-    Cpu,
-    HostMem,
+    Command,
 }
 
-impl SortCol {
-    fn next(self) -> Self {
-        match self {
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SortDir {
+    Desc,
+    Asc,
+}
+
+/// Active sort state. `None` means "default" (CPU%, descending) — produced
+/// when the user clicks through the full Desc -> Asc -> default cycle.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SortState {
+    pub(crate) col: SortCol,
+    pub(crate) dir: SortDir,
+    /// True when this state is the fallback, not a user selection. The
+    /// header indicator is suppressed in that case.
+    pub(crate) is_default: bool,
+}
+
+impl SortState {
+    fn default_state() -> Self {
+        Self {
+            col: SortCol::Cpu,
+            dir: SortDir::Desc,
+            is_default: true,
+        }
+    }
+
+    /// Click handler: same column cycles Desc -> Asc -> default (CPU Desc).
+    /// A different column jumps straight to (that column, Desc).
+    fn click(self, col: SortCol) -> Self {
+        if self.col == col && !self.is_default {
+            match self.dir {
+                SortDir::Desc => Self { col, dir: SortDir::Asc, is_default: false },
+                SortDir::Asc => Self::default_state(),
+            }
+        } else {
+            Self { col, dir: SortDir::Desc, is_default: false }
+        }
+    }
+
+    /// F6 cycles through the same left-to-right column order the table uses.
+    fn next_col(self) -> Self {
+        let col = match self.col {
+            SortCol::Pid => SortCol::Cpu,
             SortCol::Cpu => SortCol::HostMem,
             SortCol::HostMem => SortCol::Gpu,
             SortCol::Gpu => SortCol::GpuMem,
             SortCol::GpuMem => SortCol::Npu,
             SortCol::Npu => SortCol::NpuMem,
-            SortCol::NpuMem => SortCol::Cpu,
-        }
+            SortCol::NpuMem => SortCol::Command,
+            SortCol::Command => SortCol::Pid,
+        };
+        Self { col, dir: SortDir::Desc, is_default: false }
     }
 }
 
@@ -155,7 +199,7 @@ pub(crate) struct ClickMap {
 pub(crate) struct AppState {
     pub(crate) top_n: usize,
     pub(crate) sample_interval_secs: u64,
-    pub(crate) sort: SortCol,
+    pub(crate) sort: SortState,
     pub(crate) cpu: CpuUi,
     pub(crate) host_mem: HostMemUi,
     pub(crate) cpu_focus: CpuFocus,
@@ -172,7 +216,7 @@ pub(crate) fn make_state(
         AppState {
             top_n,
             sample_interval_secs: DEFAULT_SAMPLE_INTERVAL_SECS,
-            sort: SortCol::Cpu,
+            sort: SortState::default_state(),
             cpu: CpuUi::new(),
             host_mem: HostMemUi::default(),
             cpu_focus: CpuFocus::All,
@@ -269,7 +313,7 @@ pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<
                             app.top_n -= 1;
                         }
                     }
-                    KeyCode::F(6) => app.sort = app.sort.next(),
+                    KeyCode::F(6) => app.sort = app.sort.next_col(),
                     _ => {}
                 },
                 Event::Mouse(m) if matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) => {
@@ -290,7 +334,7 @@ fn handle_click(app: &mut AppState, x: u16, y: u16) {
     let click_map = app.click_map.borrow();
     for (col, rect) in &click_map.sort_headers {
         if rect_contains(*rect, x, y) {
-            app.sort = *col;
+            app.sort = app.sort.click(*col);
             return;
         }
     }
@@ -352,7 +396,34 @@ pub(crate) fn render(
         cm.cpu_legend.clear();
     }
 
-    let area = f.area();
+    let full = f.area();
+
+    // Outer frame + key-binding help. The title sits top-left, the help
+    // sits bottom-centered so it doubles as an always-visible cheatsheet.
+    let title = Line::from(vec![Span::styled(
+        " xtop ",
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD),
+    )]);
+    let help = Line::from(vec![
+        Span::styled(" q/Esc", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" quit  "),
+        Span::styled("+/-", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" rows  "),
+        Span::styled("F6", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" sort  "),
+        Span::styled("click", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" header/CPU legend "),
+    ]);
+    let outer = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::DarkGray))
+        .title(title)
+        .title_bottom(help.centered());
+    let area = outer.inner(full);
+    f.render_widget(outer, full);
 
     if devices.is_empty() {
         f.render_widget(
@@ -776,7 +847,7 @@ struct RowRef {
     host_mem_bytes: Option<u64>,
 }
 
-fn collect_rows(devices: &[Box<dyn Device>], sort: SortCol) -> Vec<RowRef> {
+fn collect_rows(devices: &[Box<dyn Device>], sort: SortState) -> Vec<RowRef> {
     use std::collections::HashMap;
     let mut by_pid: HashMap<u32, RowRef> = HashMap::new();
     for d in devices.iter() {
@@ -817,37 +888,38 @@ fn collect_rows(devices: &[Box<dyn Device>], sort: SortCol) -> Vec<RowRef> {
 
     let mut rows: Vec<RowRef> = by_pid.into_values().collect();
     rows.sort_by(|a, b| {
-        let primary = match sort {
-            SortCol::Gpu => b
-                .gpu_util
-                .partial_cmp(&a.gpu_util)
-                .unwrap_or(std::cmp::Ordering::Equal),
+        use std::cmp::Ordering::Equal;
+        // Always compare in descending sense, then flip at the end if the
+        // user picked ascending. Simpler than threading dir into each arm.
+        let primary = match sort.col {
+            SortCol::Pid => b.pid.cmp(&a.pid),
+            SortCol::Command => b.name.to_lowercase().cmp(&a.name.to_lowercase()),
+            SortCol::Gpu => b.gpu_util.partial_cmp(&a.gpu_util).unwrap_or(Equal),
             SortCol::GpuMem => b.gpu_mem.cmp(&a.gpu_mem),
-            SortCol::Npu => b
-                .npu_util
-                .partial_cmp(&a.npu_util)
-                .unwrap_or(std::cmp::Ordering::Equal),
+            SortCol::Npu => b.npu_util.partial_cmp(&a.npu_util).unwrap_or(Equal),
             SortCol::NpuMem => b.npu_mem.cmp(&a.npu_mem),
             SortCol::Cpu => b
                 .cpu_pct
                 .unwrap_or(0.0)
                 .partial_cmp(&a.cpu_pct.unwrap_or(0.0))
-                .unwrap_or(std::cmp::Ordering::Equal),
+                .unwrap_or(Equal),
             SortCol::HostMem => b
                 .host_mem_bytes
                 .unwrap_or(0)
                 .cmp(&a.host_mem_bytes.unwrap_or(0)),
         };
-        // Secondary: whichever of gpu/npu the user isn't sorting on — keeps
-        // ties from jittering on low-activity systems.
-        // Tertiary: PID. Hash-map-derived input order is non-deterministic,
-        // so equal-ranked rows would shuffle every frame without a stable
-        // final key.
+        let primary = match sort.dir {
+            SortDir::Desc => primary,
+            SortDir::Asc => primary.reverse(),
+        };
+        // Secondaries never flip with direction: total accelerator load then
+        // PID, so equal-ranked rows stay put instead of reshuffling each
+        // frame (HashMap iteration order is randomized).
         primary
             .then_with(|| {
                 (b.gpu_util + b.npu_util)
                     .partial_cmp(&(a.gpu_util + a.npu_util))
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .unwrap_or(Equal)
             })
             .then_with(|| a.pid.cmp(&b.pid))
     });
@@ -859,7 +931,7 @@ fn render_unified_process_table(
     area: Rect,
     rows: &[RowRef],
     top_n: usize,
-    sort: SortCol,
+    sort: SortState,
     click_map: &std::cell::RefCell<ClickMap>,
 ) {
     // Header row: flat green banner. The active sort column is painted on a
@@ -874,22 +946,33 @@ fn render_unified_process_table(
         .bg(Color::Blue)
         .add_modifier(Modifier::BOLD);
 
-    let mk_hdr = |name: &'static str, col: Option<SortCol>| {
-        let style = match col {
-            Some(c) if c == sort => active_header,
-            _ => base_header,
+    let active_col = if sort.is_default { None } else { Some(sort.col) };
+    let dir_arrow = match sort.dir {
+        SortDir::Desc => '↓',
+        SortDir::Asc => '↑',
+    };
+    let mk_hdr = |name: &str, col: SortCol| {
+        let text = if active_col == Some(col) {
+            format!("{name}{dir_arrow}")
+        } else {
+            name.to_string()
         };
-        Cell::from(name).style(style)
+        let style = if active_col == Some(col) {
+            active_header
+        } else {
+            base_header
+        };
+        Cell::from(text).style(style)
     };
     let header = Row::new(vec![
-        mk_hdr("PID", None),
-        mk_hdr("CPU%", Some(SortCol::Cpu)),
-        mk_hdr("HOST MEM", Some(SortCol::HostMem)),
-        mk_hdr("GPU%", Some(SortCol::Gpu)),
-        mk_hdr("GPU MEM", Some(SortCol::GpuMem)),
-        mk_hdr("NPU%", Some(SortCol::Npu)),
-        mk_hdr("NPU MEM", Some(SortCol::NpuMem)),
-        mk_hdr("Command", None),
+        mk_hdr("PID", SortCol::Pid),
+        mk_hdr("CPU%", SortCol::Cpu),
+        mk_hdr("HOST MEM", SortCol::HostMem),
+        mk_hdr("GPU%", SortCol::Gpu),
+        mk_hdr("GPU MEM", SortCol::GpuMem),
+        mk_hdr("NPU%", SortCol::Npu),
+        mk_hdr("NPU MEM", SortCol::NpuMem),
+        mk_hdr("Command", SortCol::Command),
     ])
     .style(base_header);
 
@@ -935,31 +1018,35 @@ fn render_unified_process_table(
         })
         .collect();
 
+    // Widths include +1 cell for the optional direction arrow so the header
+    // doesn't jump sideways when the user switches sort columns.
     let widths = [
-        Constraint::Length(7),  // PID
-        Constraint::Length(5),  // CPU%
-        Constraint::Length(9),  // HOST MEM
-        Constraint::Length(5),  // GPU%
-        Constraint::Length(8),  // GPU MEM
-        Constraint::Length(5),  // NPU%
-        Constraint::Length(8),  // NPU MEM
-        Constraint::Fill(1),    // Command
+        Constraint::Length(7),   // PID
+        Constraint::Length(6),   // CPU%
+        Constraint::Length(10),  // HOST MEM
+        Constraint::Length(6),   // GPU%
+        Constraint::Length(9),   // GPU MEM
+        Constraint::Length(6),   // NPU%
+        Constraint::Length(9),   // NPU MEM
+        Constraint::Fill(1),     // Command
     ];
 
     // Record header hit rects BEFORE rendering so the layout split uses the
-    // same widths list Table will use internally.
+    // same widths list Table will use internally. Every column is clickable
+    // — including PID and Command, since sort can target them now.
     if area.height > 0 {
         let header_row = Rect { x: area.x, y: area.y, width: area.width, height: 1 };
         let cols = Layout::horizontal(widths).spacing(1).split(header_row);
         let mut map = click_map.borrow_mut();
-        // cols order must match the header cells declared above.
-        let sortable: [(usize, SortCol); 6] = [
+        let sortable: [(usize, SortCol); 8] = [
+            (0, SortCol::Pid),
             (1, SortCol::Cpu),
             (2, SortCol::HostMem),
             (3, SortCol::Gpu),
             (4, SortCol::GpuMem),
             (5, SortCol::Npu),
             (6, SortCol::NpuMem),
+            (7, SortCol::Command),
         ];
         for (idx, col) in sortable {
             if let Some(r) = cols.get(idx) {
