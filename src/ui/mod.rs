@@ -352,37 +352,7 @@ pub(crate) fn render(
         cm.cpu_legend.clear();
     }
 
-    let full = f.area();
-
-    // Outer frame + key-binding help. The title sits top-left, the help
-    // sits bottom-centered so it doubles as an always-visible cheatsheet.
-    let title = Line::from(vec![
-        Span::styled(
-            " xtop ",
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw(" GPU / NPU / CPU top "),
-    ]);
-    let help = Line::from(vec![
-        Span::styled(" q/Esc", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-        Span::raw(" quit  "),
-        Span::styled("+/-", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-        Span::raw(" rows  "),
-        Span::styled("F6", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-        Span::raw(" sort  "),
-        Span::styled("click", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-        Span::raw(" header/CPU legend "),
-    ]);
-    let outer = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray))
-        .title(title)
-        .title_bottom(help.centered());
-    let area = outer.inner(full);
-    f.render_widget(outer, full);
+    let area = f.area();
 
     if devices.is_empty() {
         f.render_widget(
