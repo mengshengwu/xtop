@@ -16,6 +16,13 @@ mod wide;
 #[cfg(windows)]
 pub mod win_wddm;
 
+#[cfg(target_os = "linux")]
+pub mod linux_host;
+#[cfg(target_os = "linux")]
+mod linux_proc;
+#[cfg(target_os = "linux")]
+pub mod nvml;
+
 #[cfg(feature = "fixture")]
 pub mod fixture;
 
@@ -36,6 +43,10 @@ pub fn all_backends() -> Vec<Box<dyn DeviceBackend>> {
     #[cfg(windows)]
     {
         v.push(Box::new(win_wddm::WddmBackend::new()));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        v.push(Box::new(nvml::NvmlBackend::new()));
     }
     v
 }

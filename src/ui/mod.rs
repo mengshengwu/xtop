@@ -266,6 +266,8 @@ pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<
 
     #[cfg(windows)]
     let mut cpu_query = crate::backend::pdh::CpuQuery::open().ok();
+    #[cfg(target_os = "linux")]
+    let mut cpu_sampler = crate::backend::linux_host::CpuSampler::new();
 
     let mut last_tick = Instant::now() - interval;
 
@@ -290,6 +292,15 @@ pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<
                         hm.commit_used.saturating_sub(hm.ram_used),
                         hm.commit_total.saturating_sub(hm.ram_total),
                     );
+                }
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let (total, cores) = cpu_sampler.sample();
+                app.cpu.push(total, &cores);
+                if let Some(hm) = crate::backend::linux_host::sample_mem() {
+                    app.host_mem
+                        .set(hm.ram_used, hm.ram_total, hm.swap_used, hm.swap_total);
                 }
             }
             last_tick = Instant::now();
