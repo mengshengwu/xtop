@@ -1077,44 +1077,36 @@ fn render_unified_process_table(
 // ---------------------------------------------------------------------------
 
 fn render_host_mem(f: &mut ratatui::Frame<'_>, area: Rect, hm: &HostMemUi) {
-    let ram_pct = pct_of(hm.ram_used, hm.ram_total);
-    let swap_pct = pct_of(hm.swap_used, hm.swap_total);
-
-    let mut spans = vec![
-        Span::styled("RAM ", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
-        Span::styled(
-            format!("{ram_pct:>3.0}%  "),
-            Style::default().fg(Color::Magenta),
-        ),
-        Span::styled(
-            format!("{} / {}", fmt_gi(hm.ram_used), fmt_gi(hm.ram_total)),
-            Style::default().fg(Color::White),
-        ),
-    ];
-    if hm.swap_total > 0 {
-        spans.push(Span::raw("    "));
-        spans.push(Span::styled(
-            "SWP ",
-            Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            format!("{swap_pct:>3.0}%  "),
-            Style::default().fg(Color::Blue),
-        ));
-        spans.push(Span::styled(
-            format!("{} / {}", fmt_gi(hm.swap_used), fmt_gi(hm.swap_total)),
-            Style::default().fg(Color::White),
-        ));
-    }
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
-}
-
-fn pct_of(used: u64, total: u64) -> f32 {
-    if total == 0 {
-        0.0
+    let ram_frac = if hm.ram_total > 0 {
+        (hm.ram_used as f64 / hm.ram_total as f64).clamp(0.0, 1.0)
     } else {
-        (used as f64 / total as f64 * 100.0).clamp(0.0, 100.0) as f32
+        0.0
+    };
+    let ram_text = format!("{} / {}", fmt_gi(hm.ram_used), fmt_gi(hm.ram_total));
+
+    if hm.swap_total == 0 {
+        let line = bracket_bar("RAM", ram_frac, &ram_text, area.width, Color::Magenta);
+        f.render_widget(Paragraph::new(line), area);
+        return;
     }
+
+    let swap_frac = (hm.swap_used as f64 / hm.swap_total as f64).clamp(0.0, 1.0);
+    let swap_text = format!("{} / {}", fmt_gi(hm.swap_used), fmt_gi(hm.swap_total));
+
+    // Mirror render_bars(): two equal halves with a 2-cell gap.
+    let gap: u16 = 2;
+    let half = area.width.saturating_sub(gap) / 2;
+    let ram_area = Rect { x: area.x, y: area.y, width: half, height: 1 };
+    let swp_area = Rect {
+        x: area.x + half + gap,
+        y: area.y,
+        width: area.width - half - gap,
+        height: 1,
+    };
+    let ram_line = bracket_bar("RAM", ram_frac, &ram_text, ram_area.width, Color::Magenta);
+    let swp_line = bracket_bar("SWP", swap_frac, &swap_text, swp_area.width, Color::Blue);
+    f.render_widget(Paragraph::new(ram_line), ram_area);
+    f.render_widget(Paragraph::new(swp_line), swp_area);
 }
 
 fn render_cpu_panel(f: &mut ratatui::Frame<'_>, area: Rect, app: &AppState) {
