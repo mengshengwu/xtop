@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_ulonglong, c_void};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::error::BackendError;
 use super::linux_proc;
@@ -30,7 +30,7 @@ unsafe extern "C" {
     fn dlerror() -> *mut c_char;
 }
 
-// --- NVML constants / types -------------------------------------------------
+// --- NVML ABI ---------------------------------------------------------------
 
 type NvmlReturn = c_int;
 const NVML_SUCCESS: NvmlReturn = 0;
@@ -40,8 +40,10 @@ type NvmlDevice = *mut c_void;
 
 const NVML_TEMP_GPU: c_int = 0;
 const NVML_CLOCK_GRAPHICS: c_int = 0;
-const NVML_DEVICE_NAME_BUFFER_SIZE: usize = 96;
-const NVML_DRIVER_BUFFER_SIZE: usize = 80;
+// Per NVIDIA nvml.h: NVML_DEVICE_NAME_V2_BUFFER_SIZE = 96.
+const NVML_DEVICE_NAME_BUF: usize = 96;
+// Per NVIDIA nvml.h: NVML_SYSTEM_DRIVER_VERSION_BUFFER_SIZE = 80.
+const NVML_DRIVER_BUF: usize = 80;
 
 #[repr(C)]
 #[derive(Default)]
@@ -98,6 +100,22 @@ type FnGetProcUtil = unsafe extern "C" fn(
     c_ulonglong,
 ) -> NvmlReturn;
 
+/// Resolve a required NVML symbol via `dlsym`, transmute to `$t`, or return
+/// `NotAvailable` so probing a driver without this function degrades cleanly.
+macro_rules! load {
+    ($handle:expr, $name:expr, $t:ty) => {{
+        let c = CString::new($name).unwrap();
+        let p = dlsym($handle, c.as_ptr());
+        if p.is_null() {
+            return Err(BackendError::NotAvailable(format!(
+                "nvml symbol missing: {}",
+                $name
+            )));
+        }
+        std::mem::transmute::<*mut c_void, $t>(p)
+    }};
+}
+
 struct Nvml {
     handle: *mut c_void,
     shutdown: FnShutdown,
@@ -116,9 +134,11 @@ struct Nvml {
     get_proc_util: FnGetProcUtil,
 }
 
-// NVML is thread-safe per its own docs. The raw library handle is a plain
-// dlopen pointer; we only use it for dlclose at drop time.
+// NVML is thread-safe per its own docs, and every field here is either a
+// function pointer or an opaque dlopen handle we only touch at Drop. Readers
+// never dereference `handle` directly.
 unsafe impl Send for Nvml {}
+unsafe impl Sync for Nvml {}
 
 impl Nvml {
     fn open() -> Result<Self, BackendError> {
@@ -137,84 +157,68 @@ impl Nvml {
                 )));
             }
 
-            let sym = |name: &str| -> Result<*mut c_void, BackendError> {
-                let c = CString::new(name).unwrap();
-                let p = dlsym(handle, c.as_ptr());
-                if p.is_null() {
-                    Err(BackendError::NotAvailable(format!(
-                        "nvml symbol missing: {name}"
-                    )))
-                } else {
-                    Ok(p)
+            // If any symbol resolution fails, dlclose before returning.
+            match Self::bind_symbols(handle) {
+                Ok(nvml) => {
+                    let rc = (nvml.init_fn()?)();
+                    if rc != NVML_SUCCESS {
+                        dlclose(handle);
+                        return Err(BackendError::NotAvailable(format!(
+                            "nvmlInit_v2 rc={rc}"
+                        )));
+                    }
+                    Ok(nvml)
                 }
-            };
-
-            let init_p = sym("nvmlInit_v2");
-            let resolved: Result<Nvml, BackendError> = (|| {
-                Ok(Nvml {
-                    handle,
-                    shutdown: std::mem::transmute::<*mut c_void, FnShutdown>(sym("nvmlShutdown")?),
-                    get_count: std::mem::transmute::<*mut c_void, FnGetCount>(sym(
-                        "nvmlDeviceGetCount_v2",
-                    )?),
-                    get_handle: std::mem::transmute::<*mut c_void, FnGetHandle>(sym(
-                        "nvmlDeviceGetHandleByIndex_v2",
-                    )?),
-                    get_name: std::mem::transmute::<*mut c_void, FnBufQuery>(sym(
-                        "nvmlDeviceGetName",
-                    )?),
-                    get_driver_version: std::mem::transmute::<*mut c_void, FnDriverVersion>(sym(
-                        "nvmlSystemGetDriverVersion",
-                    )?),
-                    get_util: std::mem::transmute::<*mut c_void, FnGetUtilization>(sym(
-                        "nvmlDeviceGetUtilizationRates",
-                    )?),
-                    get_memory: std::mem::transmute::<*mut c_void, FnGetMemory>(sym(
-                        "nvmlDeviceGetMemoryInfo",
-                    )?),
-                    get_temp: std::mem::transmute::<*mut c_void, FnGetTemp>(sym(
-                        "nvmlDeviceGetTemperature",
-                    )?),
-                    get_power: std::mem::transmute::<*mut c_void, FnGetPower>(sym(
-                        "nvmlDeviceGetPowerUsage",
-                    )?),
-                    get_clock: std::mem::transmute::<*mut c_void, FnGetClock>(sym(
-                        "nvmlDeviceGetClockInfo",
-                    )?),
-                    get_max_clock: std::mem::transmute::<*mut c_void, FnGetClock>(sym(
-                        "nvmlDeviceGetMaxClockInfo",
-                    )?),
-                    get_compute_procs: std::mem::transmute::<*mut c_void, FnGetRunningProcs>(sym(
-                        "nvmlDeviceGetComputeRunningProcesses_v3",
-                    )?),
-                    get_graphics_procs: std::mem::transmute::<*mut c_void, FnGetRunningProcs>(
-                        sym("nvmlDeviceGetGraphicsRunningProcesses_v3")?,
-                    ),
-                    get_proc_util: std::mem::transmute::<*mut c_void, FnGetProcUtil>(sym(
-                        "nvmlDeviceGetProcessUtilization",
-                    )?),
-                })
-            })();
-            let nvml = match resolved {
-                Ok(n) => n,
                 Err(e) => {
                     dlclose(handle);
-                    return Err(e);
+                    Err(e)
                 }
-            };
-
-            // nvmlInit_v2 is refcounted; safe to call even if another client
-            // (nvidia-smi, another xtop instance) has already initialized.
-            let init: FnInit = std::mem::transmute::<*mut c_void, FnInit>(init_p?);
-            let rc = init();
-            if rc != NVML_SUCCESS {
-                dlclose(handle);
-                return Err(BackendError::NotAvailable(format!(
-                    "nvmlInit_v2 rc={rc}"
-                )));
             }
-            Ok(nvml)
         }
+    }
+
+    unsafe fn bind_symbols(handle: *mut c_void) -> Result<Self, BackendError> {
+        unsafe {
+            Ok(Nvml {
+                handle,
+                shutdown: load!(handle, "nvmlShutdown", FnShutdown),
+                get_count: load!(handle, "nvmlDeviceGetCount_v2", FnGetCount),
+                get_handle: load!(handle, "nvmlDeviceGetHandleByIndex_v2", FnGetHandle),
+                get_name: load!(handle, "nvmlDeviceGetName", FnBufQuery),
+                get_driver_version: load!(
+                    handle,
+                    "nvmlSystemGetDriverVersion",
+                    FnDriverVersion
+                ),
+                get_util: load!(handle, "nvmlDeviceGetUtilizationRates", FnGetUtilization),
+                get_memory: load!(handle, "nvmlDeviceGetMemoryInfo", FnGetMemory),
+                get_temp: load!(handle, "nvmlDeviceGetTemperature", FnGetTemp),
+                get_power: load!(handle, "nvmlDeviceGetPowerUsage", FnGetPower),
+                get_clock: load!(handle, "nvmlDeviceGetClockInfo", FnGetClock),
+                get_max_clock: load!(handle, "nvmlDeviceGetMaxClockInfo", FnGetClock),
+                get_compute_procs: load!(
+                    handle,
+                    "nvmlDeviceGetComputeRunningProcesses_v3",
+                    FnGetRunningProcs
+                ),
+                get_graphics_procs: load!(
+                    handle,
+                    "nvmlDeviceGetGraphicsRunningProcesses_v3",
+                    FnGetRunningProcs
+                ),
+                get_proc_util: load!(
+                    handle,
+                    "nvmlDeviceGetProcessUtilization",
+                    FnGetProcUtil
+                ),
+            })
+        }
+    }
+
+    unsafe fn init_fn(&self) -> Result<FnInit, BackendError> {
+        // nvmlInit_v2 is refcounted; safe even if another client already
+        // initialized the library.
+        unsafe { Ok(load!(self.handle, "nvmlInit_v2", FnInit)) }
     }
 }
 
@@ -243,53 +247,45 @@ impl DeviceBackend for NvmlBackend {
     }
 
     fn probe(&mut self) -> Result<Vec<Box<dyn Device>>, BackendError> {
-        let nvml = Arc::new(Mutex::new(Nvml::open()?));
+        let nvml = Arc::new(Nvml::open()?);
 
-        let (count, driver) = {
-            let g = nvml.lock().unwrap();
-            let mut n: c_uint = 0;
-            let rc = unsafe { (g.get_count)(&mut n) };
-            if rc != NVML_SUCCESS {
-                return Err(BackendError::Platform(format!(
-                    "nvmlDeviceGetCount_v2 rc={rc}"
-                )));
-            }
-            let mut buf = [0 as c_char; NVML_DRIVER_BUFFER_SIZE];
-            let drv = if unsafe { (g.get_driver_version)(buf.as_mut_ptr(), buf.len() as c_uint) }
-                == NVML_SUCCESS
-            {
-                Some(unsafe { cstr_to_string(buf.as_ptr()) })
-            } else {
-                None
-            };
-            (n, drv)
-        };
-
+        let mut count: c_uint = 0;
+        let rc = unsafe { (nvml.get_count)(&mut count) };
+        if rc != NVML_SUCCESS {
+            return Err(BackendError::Platform(format!(
+                "nvmlDeviceGetCount_v2 rc={rc}"
+            )));
+        }
         if count == 0 {
             return Err(BackendError::NotAvailable(
                 "no NVIDIA devices reported by NVML".into(),
             ));
         }
 
+        let mut driver_buf = [0 as c_char; NVML_DRIVER_BUF];
+        let driver = (unsafe {
+            (nvml.get_driver_version)(driver_buf.as_mut_ptr(), driver_buf.len() as c_uint)
+        } == NVML_SUCCESS)
+            .then(|| unsafe { cstr_to_string(driver_buf.as_ptr()) });
+
         let mut devices: Vec<Box<dyn Device>> = Vec::new();
         for idx in 0..count {
-            let g = nvml.lock().unwrap();
             let mut h: NvmlDevice = std::ptr::null_mut();
-            if unsafe { (g.get_handle)(idx, &mut h) } != NVML_SUCCESS {
+            if unsafe { (nvml.get_handle)(idx, &mut h) } != NVML_SUCCESS {
                 continue;
             }
-            let mut nbuf = [0 as c_char; NVML_DEVICE_NAME_BUFFER_SIZE];
-            let name = if unsafe { (g.get_name)(h, nbuf.as_mut_ptr(), nbuf.len() as c_uint) }
-                == NVML_SUCCESS
+            let mut name_buf = [0 as c_char; NVML_DEVICE_NAME_BUF];
+            let name = if unsafe {
+                (nvml.get_name)(h, name_buf.as_mut_ptr(), name_buf.len() as c_uint)
+            } == NVML_SUCCESS
             {
-                unsafe { cstr_to_string(nbuf.as_ptr()) }
+                unsafe { cstr_to_string(name_buf.as_ptr()) }
             } else {
                 format!("NVIDIA GPU #{idx}")
             };
-            drop(g);
 
             devices.push(Box::new(NvmlDeviceImpl {
-                handle: DevHandle(h),
+                handle: h,
                 static_info: StaticInfo {
                     device_name: name,
                     vendor: "NVIDIA".into(),
@@ -306,18 +302,18 @@ impl DeviceBackend for NvmlBackend {
     }
 }
 
-// The raw NVML handle is an opaque pointer we only pass back to NVML; it
-// isn't dereferenced across threads. Wrap it to make the Device Send-safe.
-struct DevHandle(NvmlDevice);
-unsafe impl Send for DevHandle {}
-
+/// NVML's opaque device handle is only ever round-tripped back to NVML; we
+/// never dereference it. Arc<Nvml> keeps the library loaded for as long as
+/// any `NvmlDeviceImpl` holds one of these handles.
 struct NvmlDeviceImpl {
-    handle: DevHandle,
+    handle: NvmlDevice,
     static_info: StaticInfo,
     dynamic: DynamicInfo,
-    nvml: Arc<Mutex<Nvml>>,
+    nvml: Arc<Nvml>,
     last_proc_util_ts: c_ulonglong,
 }
+
+unsafe impl Send for NvmlDeviceImpl {}
 
 impl Device for NvmlDeviceImpl {
     fn kind(&self) -> DeviceKind {
@@ -331,91 +327,54 @@ impl Device for NvmlDeviceImpl {
     }
 
     fn refresh(&mut self) -> Result<(), BackendError> {
-        let h = self.handle.0;
+        let n = &*self.nvml;
+        let h = self.handle;
+
+        let mut u = NvmlUtilization::default();
+        self.dynamic.util_pct = (unsafe { (n.get_util)(h, &mut u) } == NVML_SUCCESS)
+            .then_some(u.gpu as f32);
+        self.dynamic.util_eff_pct = self.dynamic.util_pct;
+
+        let mut m = NvmlMemory::default();
+        if unsafe { (n.get_memory)(h, &mut m) } == NVML_SUCCESS {
+            self.dynamic.mem_used = Some(m.used);
+            self.dynamic.mem_total = Some(m.total);
+        }
+
+        let mut t: c_uint = 0;
+        if unsafe { (n.get_temp)(h, NVML_TEMP_GPU, &mut t) } == NVML_SUCCESS {
+            self.dynamic.temp_c = Some(t as f32);
+        }
+
+        let mut p: c_uint = 0;
+        if unsafe { (n.get_power)(h, &mut p) } == NVML_SUCCESS {
+            self.dynamic.power_w = Some(p as f32 / 1000.0);
+        }
+
+        let mut c: c_uint = 0;
+        if unsafe { (n.get_clock)(h, NVML_CLOCK_GRAPHICS, &mut c) } == NVML_SUCCESS {
+            self.dynamic.clock_mhz = Some(c);
+        }
+        let mut mc: c_uint = 0;
+        if unsafe { (n.get_max_clock)(h, NVML_CLOCK_GRAPHICS, &mut mc) } == NVML_SUCCESS {
+            self.dynamic.clock_max_mhz = Some(mc);
+        }
+
         let mut proc_mem: HashMap<u32, u64> = HashMap::new();
-        let mut per_pid_util: HashMap<u32, f32> = HashMap::new();
+        collect_procs(h, n.get_compute_procs, &mut proc_mem);
+        collect_procs(h, n.get_graphics_procs, &mut proc_mem);
 
-        {
-            let g = self.nvml.lock().unwrap();
-
-            let mut u = NvmlUtilization::default();
-            self.dynamic.util_pct = if unsafe { (g.get_util)(h, &mut u) } == NVML_SUCCESS {
-                Some(u.gpu as f32)
-            } else {
-                None
-            };
-            self.dynamic.util_eff_pct = self.dynamic.util_pct;
-
-            let mut m = NvmlMemory::default();
-            if unsafe { (g.get_memory)(h, &mut m) } == NVML_SUCCESS {
-                self.dynamic.mem_used = Some(m.used);
-                self.dynamic.mem_total = Some(m.total);
-            }
-
-            let mut t: c_uint = 0;
-            if unsafe { (g.get_temp)(h, NVML_TEMP_GPU, &mut t) } == NVML_SUCCESS {
-                self.dynamic.temp_c = Some(t as f32);
-            }
-
-            let mut p: c_uint = 0;
-            if unsafe { (g.get_power)(h, &mut p) } == NVML_SUCCESS {
-                self.dynamic.power_w = Some(p as f32 / 1000.0);
-            }
-
-            let mut c: c_uint = 0;
-            if unsafe { (g.get_clock)(h, NVML_CLOCK_GRAPHICS, &mut c) } == NVML_SUCCESS {
-                self.dynamic.clock_mhz = Some(c);
-            }
-            let mut mc: c_uint = 0;
-            if unsafe { (g.get_max_clock)(h, NVML_CLOCK_GRAPHICS, &mut mc) } == NVML_SUCCESS {
-                self.dynamic.clock_max_mhz = Some(mc);
-            }
-
-            collect_procs(h, g.get_compute_procs, &mut proc_mem);
-            collect_procs(h, g.get_graphics_procs, &mut proc_mem);
-
-            // WSL2 fallback: NVML's process enumeration sees nothing under
-            // the dxgkrnl paravirt driver. Every CUDA client still has
-            // `/dev/dxg` open, so scan /proc/*/fd for the device nodes. On
-            // bare-metal Linux we also try /dev/nvidia* for completeness.
-            // fd-scan entries get 0 memory (NVML is the only per-process
-            // memory source, and it's empty when this path fires).
+        // WSL2 fallback: NVML's process enumeration is blind under the
+        // dxgkrnl paravirt driver. CUDA clients still have `/dev/dxg` open,
+        // so scan /proc/*/fd. Skip it when NVML already reported something
+        // (bare-metal NVIDIA Linux), where the scan would just be noise.
+        if proc_mem.is_empty() {
             for pid in linux_proc::pids_with_dev_open(&["/dev/dxg", "/dev/nvidia"]) {
-                proc_mem.entry(pid).or_insert(0);
-            }
-
-            // Per-process SM util. First-sample returns NOT_FOUND since there's
-            // no baseline timestamp yet — left as zero, filled in next tick.
-            let mut need: c_uint = 0;
-            let rc = unsafe {
-                (g.get_proc_util)(
-                    h,
-                    std::ptr::null_mut(),
-                    &mut need,
-                    self.last_proc_util_ts,
-                )
-            };
-            if (rc == NVML_ERROR_INSUFFICIENT_SIZE || rc == NVML_SUCCESS) && need > 0 {
-                let mut buf: Vec<NvmlProcUtilSample> =
-                    vec![NvmlProcUtilSample::default(); need as usize];
-                let mut got = need;
-                let rc2 = unsafe {
-                    (g.get_proc_util)(h, buf.as_mut_ptr(), &mut got, self.last_proc_util_ts)
-                };
-                if rc2 == NVML_SUCCESS {
-                    let mut max_ts = self.last_proc_util_ts;
-                    for s in buf.iter().take(got as usize) {
-                        // Same pid may recur across timestamps; keep the newest.
-                        let e = per_pid_util.entry(s.pid).or_insert(0.0);
-                        *e = (*e).max(s.sm_util as f32);
-                        if s.time_stamp > max_ts {
-                            max_ts = s.time_stamp;
-                        }
-                    }
-                    self.last_proc_util_ts = max_ts;
-                }
+                proc_mem.insert(pid, 0);
             }
         }
+
+        let per_pid_util = self.sample_proc_util();
 
         let pids: Vec<u32> = proc_mem.keys().copied().collect();
         let host = linux_proc::sample_batch(&pids);
@@ -448,31 +407,76 @@ impl Device for NvmlDeviceImpl {
     }
 }
 
+impl NvmlDeviceImpl {
+    /// Sample per-process SM utilization. The NVML API wants a "last
+    /// timestamp" baseline; the first call returns NOT_FOUND since we have
+    /// no baseline yet, which we treat as "all zeros".
+    fn sample_proc_util(&mut self) -> HashMap<u32, f32> {
+        let n = &*self.nvml;
+        let mut out = HashMap::new();
+        let mut need: c_uint = 0;
+        let rc = unsafe {
+            (n.get_proc_util)(self.handle, std::ptr::null_mut(), &mut need, self.last_proc_util_ts)
+        };
+        if need == 0 || (rc != NVML_SUCCESS && rc != NVML_ERROR_INSUFFICIENT_SIZE) {
+            return out;
+        }
+        let mut buf = vec![NvmlProcUtilSample::default(); need as usize];
+        let mut got = need;
+        let rc2 = unsafe {
+            (n.get_proc_util)(self.handle, buf.as_mut_ptr(), &mut got, self.last_proc_util_ts)
+        };
+        if rc2 != NVML_SUCCESS {
+            return out;
+        }
+        let mut max_ts = self.last_proc_util_ts;
+        for s in buf.iter().take(got as usize) {
+            // A pid may recur across timestamps; keep the peak.
+            let e = out.entry(s.pid).or_insert(0.0);
+            *e = f32::max(*e, s.sm_util as f32);
+            max_ts = max_ts.max(s.time_stamp);
+        }
+        self.last_proc_util_ts = max_ts;
+        out
+    }
+}
+
+/// Call an NVML `GetXRunningProcesses` function and merge into `out`.
+///
+/// Uses the standard NVML retry pattern: size call returns the required
+/// buffer length, second call fills it. If the second call comes back with
+/// INSUFFICIENT_SIZE (new process appeared between calls), try once more.
 fn collect_procs(h: NvmlDevice, getter: FnGetRunningProcs, out: &mut HashMap<u32, u64>) {
     let mut count: c_uint = 0;
     let rc = unsafe { getter(h, &mut count, std::ptr::null_mut()) };
-    if rc == NVML_SUCCESS && count == 0 {
+    if count == 0 || (rc != NVML_SUCCESS && rc != NVML_ERROR_INSUFFICIENT_SIZE) {
         return;
     }
-    if rc != NVML_ERROR_INSUFFICIENT_SIZE && rc != NVML_SUCCESS {
-        return;
-    }
-    let cap = count.max(1) as usize;
-    let mut buf: Vec<NvmlProcessInfo> = vec![NvmlProcessInfo::default(); cap];
-    let mut got = count.max(1);
-    let rc2 = unsafe { getter(h, &mut got, buf.as_mut_ptr()) };
-    if rc2 != NVML_SUCCESS {
-        return;
-    }
-    for p in buf.iter().take(got as usize) {
-        // NVML reports UINT64_MAX for "not applicable" (MIG without access etc).
-        let mem = if p.used_gpu_memory == u64::MAX {
-            0
-        } else {
-            p.used_gpu_memory
-        };
-        let slot = out.entry(p.pid).or_insert(0);
-        *slot = (*slot).max(mem);
+
+    for _ in 0..2 {
+        let mut buf = vec![NvmlProcessInfo::default(); count as usize];
+        let mut got = count;
+        let rc = unsafe { getter(h, &mut got, buf.as_mut_ptr()) };
+        match rc {
+            NVML_SUCCESS => {
+                for p in buf.iter().take(got as usize) {
+                    // UINT64_MAX means "not applicable" (MIG without access).
+                    let mem = if p.used_gpu_memory == u64::MAX {
+                        0
+                    } else {
+                        p.used_gpu_memory
+                    };
+                    let slot = out.entry(p.pid).or_insert(0);
+                    *slot = (*slot).max(mem);
+                }
+                return;
+            }
+            NVML_ERROR_INSUFFICIENT_SIZE => {
+                // `got` has been updated with the new required size.
+                count = got;
+            }
+            _ => return,
+        }
     }
 }
 
