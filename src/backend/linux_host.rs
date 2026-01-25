@@ -24,7 +24,6 @@ pub fn sample_mem() -> Option<HostMem> {
             None => continue,
         };
         let val = rest
-            .trim()
             .split_whitespace()
             .next()
             .and_then(|s| s.parse::<u64>().ok())

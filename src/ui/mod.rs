@@ -1141,7 +1141,7 @@ fn render_cpu_chart(f: &mut ratatui::Frame<'_>, area: Rect, app: &AppState) {
         .cpu
         .per_core
         .iter()
-        .map(|q| to_points(q))
+        .map(to_points)
         .collect();
 
     // Avg / Max series synthesized from per-core history so "focus Avg/Max"
@@ -1312,10 +1312,7 @@ fn render_cpu_legend(f: &mut ratatui::Frame<'_>, area: Rect, app: &AppState) {
             width: inner.width,
             height: 1,
         };
-        let selected = match (target, focus) {
-            (Some(t), f) if *t == f => true,
-            _ => false,
-        };
+        let selected = matches!((target, focus), (Some(t), f) if *t == f);
         let mut style = Style::default().fg(*color).add_modifier(Modifier::BOLD);
         if selected {
             style = style.bg(Color::Blue).fg(Color::White);

@@ -148,15 +148,15 @@ fn resolve_name(pid: u32) -> Option<String> {
     // cmdline is NUL-separated; take argv[0]'s basename for a user-friendly
     // label. Kernel threads and zygotes have empty cmdline — fall back to
     // /proc/<pid>/comm, which is always populated.
-    if let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline")) {
-        if let Some(end) = raw.iter().position(|&b| b == 0) {
-            let argv0 = &raw[..end];
-            if !argv0.is_empty() {
-                let s = String::from_utf8_lossy(argv0);
-                let base = s.rsplit('/').next().unwrap_or(&s);
-                if !base.is_empty() {
-                    return Some(base.to_string());
-                }
+    if let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline"))
+        && let Some(end) = raw.iter().position(|&b| b == 0)
+    {
+        let argv0 = &raw[..end];
+        if !argv0.is_empty() {
+            let s = String::from_utf8_lossy(argv0);
+            let base = s.rsplit('/').next().unwrap_or(&s);
+            if !base.is_empty() {
+                return Some(base.to_string());
             }
         }
     }

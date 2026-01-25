@@ -3,6 +3,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[repr(u8)]
+#[allow(dead_code)] // Npu only emitted by the Windows backend
 pub enum DeviceKind {
     Gpu = 0,
     Npu = 1,

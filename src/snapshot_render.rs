@@ -83,7 +83,7 @@ fn gib(n: u64) -> u64 {
 }
 
 pub fn parse_size(s: &str) -> Option<(u16, u16)> {
-    let (w, h) = s.split_once(|c| c == 'x' || c == 'X')?;
+    let (w, h) = s.split_once(['x', 'X'])?;
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
