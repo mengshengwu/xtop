@@ -2000,6 +2000,7 @@ dependencies = [
  "clap",
  "crossterm",
  "insta",
+ "libc",
  "ratatui",
  "serde",
  "serde_json",

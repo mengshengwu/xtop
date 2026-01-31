@@ -18,17 +18,7 @@ use super::linux_proc;
 use super::{Device, DeviceBackend};
 use crate::sample::{DeviceKind, DynamicInfo, ProcessEntry, StaticInfo};
 
-// --- libdl FFI --------------------------------------------------------------
-
-const RTLD_NOW: c_int = 2;
-
-#[link(name = "dl")]
-unsafe extern "C" {
-    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    fn dlclose(handle: *mut c_void) -> c_int;
-    fn dlerror() -> *mut c_char;
-}
+use libc::{RTLD_NOW, dlclose, dlerror, dlopen, dlsym};
 
 // --- NVML ABI ---------------------------------------------------------------
 

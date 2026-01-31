@@ -8,17 +8,9 @@
 //! every device's refresh, and stale entries age out by timestamp.
 
 use std::collections::HashMap;
-use std::ffi::c_long;
 use std::fs;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-
-unsafe extern "C" {
-    fn sysconf(name: i32) -> c_long;
-}
-const SC_CLK_TCK: i32 = 2;
-const SC_NPROCESSORS_ONLN: i32 = 84;
-const SC_PAGESIZE: i32 = 30;
 
 const PREV_TTL: Duration = Duration::from_secs(30);
 
@@ -38,9 +30,9 @@ struct Prev {
 
 impl State {
     fn new() -> Self {
-        let clk = unsafe { sysconf(SC_CLK_TCK) }.max(1) as f64;
-        let page = unsafe { sysconf(SC_PAGESIZE) }.max(1) as u64;
-        let cores = unsafe { sysconf(SC_NPROCESSORS_ONLN) }.max(1) as f64;
+        let clk = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as u64;
+        let cores = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }.max(1) as f64;
         Self {
             prev: HashMap::new(),
             clk_tck: clk,
