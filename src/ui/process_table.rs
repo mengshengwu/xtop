@@ -234,3 +234,93 @@ pub(crate) fn render(
         .style(Style::default().fg(Color::White));
     f.render_widget(table, area);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(pid: u32, cpu: f32, gpu: f32, npu: f32, name: &str) -> RowRef {
+        RowRef {
+            pid,
+            name: name.into(),
+            gpu_util: gpu,
+            gpu_mem: 0,
+            npu_util: npu,
+            npu_mem: 0,
+            cpu_pct: Some(cpu),
+            host_mem_bytes: None,
+        }
+    }
+
+    fn sorted(input: Vec<RowRef>, col: SortCol, dir: SortDir) -> Vec<u32> {
+        let mut v = input;
+        let state = SortState { col, dir, is_default: false };
+        v.sort_by(|a, b| compare(a, b, state));
+        v.into_iter().map(|r| r.pid).collect()
+    }
+
+    #[test]
+    fn sort_by_cpu_desc_then_by_accel_total() {
+        let rows = vec![
+            row(1, 10.0, 0.0, 0.0, "a"),
+            row(2, 50.0, 0.0, 0.0, "b"),
+            row(3, 30.0, 0.0, 0.0, "c"),
+        ];
+        assert_eq!(sorted(rows, SortCol::Cpu, SortDir::Desc), vec![2, 3, 1]);
+    }
+
+    #[test]
+    fn sort_by_cpu_asc_reverses() {
+        let rows = vec![
+            row(1, 10.0, 0.0, 0.0, "a"),
+            row(2, 50.0, 0.0, 0.0, "b"),
+            row(3, 30.0, 0.0, 0.0, "c"),
+        ];
+        assert_eq!(sorted(rows, SortCol::Cpu, SortDir::Asc), vec![1, 3, 2]);
+    }
+
+    #[test]
+    fn sort_by_gpu_splits_ties_on_accel_total_then_pid() {
+        // Equal GPU util: the tiebreak on (gpu+npu) and then PID must
+        // produce a deterministic order, frame-stable.
+        let rows = vec![
+            row(30, 0.0, 10.0, 0.0, "x"),
+            row(10, 0.0, 10.0, 5.0, "y"), // bigger gpu+npu -> first
+            row(20, 0.0, 10.0, 0.0, "z"),
+        ];
+        assert_eq!(sorted(rows, SortCol::Gpu, SortDir::Desc), vec![10, 20, 30]);
+    }
+
+    #[test]
+    fn sort_by_pid() {
+        let rows = vec![
+            row(3, 0.0, 0.0, 0.0, "a"),
+            row(1, 0.0, 0.0, 0.0, "b"),
+            row(2, 0.0, 0.0, 0.0, "c"),
+        ];
+        assert_eq!(sorted(rows, SortCol::Pid, SortDir::Asc), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn sort_by_command_case_insensitive() {
+        let rows = vec![
+            row(1, 0.0, 0.0, 0.0, "Zebra"),
+            row(2, 0.0, 0.0, 0.0, "apple"),
+            row(3, 0.0, 0.0, 0.0, "Mango"),
+        ];
+        assert_eq!(
+            sorted(rows, SortCol::Command, SortDir::Asc),
+            vec![2, 3, 1]
+        );
+    }
+
+    #[test]
+    fn missing_cpu_treated_as_zero() {
+        let mut rows = vec![
+            row(1, 10.0, 0.0, 0.0, "a"),
+            row(2, 0.0, 0.0, 0.0, "b"),
+        ];
+        rows[1].cpu_pct = None;
+        assert_eq!(sorted(rows, SortCol::Cpu, SortDir::Desc), vec![1, 2]);
+    }
+}
