@@ -1,44 +1,44 @@
 use crate::sample::{DeviceKind, DynamicInfo, StaticInfo};
 
-pub mod error;
-pub use error::BackendError;
+pub(crate) mod error;
+pub(crate) use error::BackendError;
 
 #[cfg(windows)]
-pub mod host_mem;
+pub(crate) mod host_mem;
 #[cfg(windows)]
 mod host_proc;
 #[cfg(windows)]
-pub mod pdh;
+pub(crate) mod pdh;
 #[cfg(windows)]
 mod process_name;
 #[cfg(windows)]
 mod wide;
 #[cfg(windows)]
-pub mod win_wddm;
+pub(crate) mod win_wddm;
 
 #[cfg(target_os = "linux")]
-pub mod linux_host;
+pub(crate) mod linux_host;
 #[cfg(target_os = "linux")]
 mod linux_proc;
 #[cfg(target_os = "linux")]
-pub mod nvml;
+pub(crate) mod nvml;
 
 #[cfg(feature = "fixture")]
-pub mod fixture;
+pub(crate) mod fixture;
 
-pub trait Device: Send {
+pub(crate) trait Device: Send {
     fn kind(&self) -> DeviceKind;
     fn static_info(&self) -> &StaticInfo;
     fn refresh(&mut self) -> Result<(), BackendError>;
     fn dynamic(&self) -> &DynamicInfo;
 }
 
-pub trait DeviceBackend: Send {
+pub(crate) trait DeviceBackend: Send {
     fn name(&self) -> &'static str;
     fn probe(&mut self) -> Result<Vec<Box<dyn Device>>, BackendError>;
 }
 
-pub fn all_backends() -> Vec<Box<dyn DeviceBackend>> {
+fn all_backends() -> Vec<Box<dyn DeviceBackend>> {
     let mut v: Vec<Box<dyn DeviceBackend>> = Vec::new();
     #[cfg(windows)]
     {
@@ -51,7 +51,7 @@ pub fn all_backends() -> Vec<Box<dyn DeviceBackend>> {
     v
 }
 
-pub fn probe_all() -> Vec<Box<dyn Device>> {
+pub(crate) fn probe_all() -> Vec<Box<dyn Device>> {
     let mut devices = Vec::new();
     for mut backend in all_backends() {
         match backend.probe() {

@@ -60,8 +60,9 @@ struct Args {
     snapshot_top_n: usize,
 
     /// Dump raw `\GPU Engine(*)\Utilization Percentage` rows for N ticks
-    /// and the computed per-device util, then exit. For diagnosing why the
-    /// TUI shows unexpected values.
+    /// and the computed per-device util, then exit. Windows only — the
+    /// counter class doesn't exist anywhere else.
+    #[cfg(windows)]
     #[arg(long, value_name = "TICKS")]
     debug_engines: Option<usize>,
 }
@@ -101,6 +102,7 @@ fn main() -> anyhow::Result<()> {
         let _ = d.refresh();
     }
 
+    #[cfg(windows)]
     if let Some(ticks) = args.debug_engines {
         return run_debug_engines(&mut devices, ticks.max(1));
     }
@@ -192,10 +194,3 @@ fn run_debug_engines(
     Ok(())
 }
 
-#[cfg(not(windows))]
-fn run_debug_engines(
-    _devices: &mut [Box<dyn backend::Device>],
-    _ticks: usize,
-) -> anyhow::Result<()> {
-    anyhow::bail!("--debug-engines is only supported on Windows");
-}

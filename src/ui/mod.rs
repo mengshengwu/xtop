@@ -37,7 +37,7 @@ use state::{AppState, CpuFocus, TOP_N_MAX, TOP_N_MIN};
 
 use crate::backend::Device;
 
-pub fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<()> {
+pub(crate) fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;

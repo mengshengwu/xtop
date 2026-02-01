@@ -10,7 +10,7 @@ use crate::backend::fixture::{FixtureBackend, Scenario};
 use crate::backend::DeviceBackend;
 use crate::ui;
 
-pub fn render_scenario_to_string(
+pub(crate) fn render_scenario_to_string(
     scenario: Scenario,
     width: u16,
     height: u16,
@@ -61,7 +61,7 @@ pub fn render_scenario_to_string(
     buffer_to_string(terminal.backend().buffer())
 }
 
-pub fn buffer_to_string(buf: &Buffer) -> String {
+pub(crate) fn buffer_to_string(buf: &Buffer) -> String {
     let area = buf.area;
     let mut out = String::with_capacity((area.width as usize + 1) * area.height as usize);
     for y in 0..area.height {
@@ -82,7 +82,7 @@ fn gib(n: u64) -> u64 {
     n * (1u64 << 30)
 }
 
-pub fn parse_size(s: &str) -> Option<(u16, u16)> {
+pub(crate) fn parse_size(s: &str) -> Option<(u16, u16)> {
     let (w, h) = s.split_once(['x', 'X'])?;
     Some((w.parse().ok()?, h.parse().ok()?))
 }

@@ -22,7 +22,7 @@ fn fmt_mb(bytes: u64) -> String {
 
 const TOP_N_PROCS: usize = 5;
 
-pub fn print_text(devices: &[Box<dyn Device>]) {
+pub(crate) fn print_text(devices: &[Box<dyn Device>]) {
     let snaps = snap(devices);
     if snaps.is_empty() {
         println!("(no devices detected)");
@@ -47,9 +47,10 @@ pub fn print_text(devices: &[Box<dyn Device>]) {
         let luid = s.static_info.adapter_luid.as_deref().unwrap_or("-");
         println!("[{kind}] {name} ({vendor}, luid={luid})  util={util}  mem={mem}");
         if !s.dynamic.processes.is_empty() {
+            // Column order matches the TUI: CPU | Host | accel | accel-mem.
             println!(
-                "  {:>6}  {:<30}  {:>6}  {:>10}  {:>10}  {:>6}  {:>10}",
-                "PID", "Name", "GPU%", "Shared", "Dedic.", "CPU%", "Host",
+                "  {:>6}  {:>6}  {:>10}  {:>6}  {:>10}  {:<30}",
+                "PID", "CPU%", "HOST MEM", "GPU%", "GPU MEM", "Command",
             );
             for p in s.dynamic.processes.iter().take(TOP_N_PROCS) {
                 let cpu = p
@@ -61,14 +62,13 @@ pub fn print_text(devices: &[Box<dyn Device>]) {
                     .map(fmt_mb)
                     .unwrap_or_else(|| "-".into());
                 println!(
-                    "  {:>6}  {:<30}  {:>5.1}%  {:>10}  {:>10}  {:>6}  {:>10}",
+                    "  {:>6}  {:>6}  {:>10}  {:>5.1}%  {:>10}  {:<30}",
                     p.pid,
-                    truncate(&p.name, 30),
-                    p.util_pct,
-                    fmt_mb(p.mem_shared),
-                    fmt_mb(p.mem_dedicated),
                     cpu,
                     host,
+                    p.util_pct,
+                    fmt_mb(p.mem_shared + p.mem_dedicated),
+                    truncate(&p.name, 30),
                 );
             }
         }
@@ -85,7 +85,7 @@ fn truncate(s: &str, n: usize) -> String {
     }
 }
 
-pub fn print_json(devices: &[Box<dyn Device>]) {
+pub(crate) fn print_json(devices: &[Box<dyn Device>]) {
     let snaps = snap(devices);
     match serde_json::to_string_pretty(&snaps) {
         Ok(s) => println!("{s}"),
@@ -93,7 +93,7 @@ pub fn print_json(devices: &[Box<dyn Device>]) {
     }
 }
 
-pub fn print_csv(devices: &[Box<dyn Device>]) {
+pub(crate) fn print_csv(devices: &[Box<dyn Device>]) {
     println!("kind,name,vendor,util_pct,mem_used_bytes,mem_total_bytes,temp_c,power_w,clock_mhz");
     for d in devices {
         let k = match d.kind() {

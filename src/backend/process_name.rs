@@ -1,12 +1,17 @@
-//! PID → executable basename, with an in-process cache.
+//! PID → executable basename, with a time-bounded cache.
 //!
 //! Uses `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` +
 //! `QueryFullProcessImageNameW` — these work for most processes without
 //! admin rights. If the lookup fails (process exited, protected, ...), we
-//! cache a synthesized `"pid-NNN"` so we don't retry on every tick.
+//! cache a synthesized `"pid-NNN"` so we don't retry every tick.
+//!
+//! Entries expire after `ENTRY_TTL`. This matters for long-running sessions:
+//! Windows recycles PIDs, so a stale "pid-1234 → chrome.exe" entry would
+//! stick a wrong name on the next process that takes PID 1234.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE, MAX_PATH},
@@ -18,9 +23,19 @@ use windows::Win32::{
 
 use super::wide::wide_to_string;
 
-static CACHE: Mutex<Option<HashMap<u32, String>>> = Mutex::new(None);
+/// How long a name can stay cached before we re-query. Long enough to amortize
+/// OpenProcess over many TUI ticks, short enough that a PID recycled within
+/// a minute gets re-resolved the next time we look at it.
+const ENTRY_TTL: Duration = Duration::from_secs(60);
 
-pub fn resolve(pid: u32) -> String {
+struct Entry {
+    name: String,
+    at: Instant,
+}
+
+static CACHE: Mutex<Option<HashMap<u32, Entry>>> = Mutex::new(None);
+
+pub(crate) fn resolve(pid: u32) -> String {
     // Well-known: pid 0 is the idle process, pid 4 is the kernel.
     match pid {
         0 => return "System Idle".into(),
@@ -29,11 +44,17 @@ pub fn resolve(pid: u32) -> String {
     }
     let mut guard = CACHE.lock().unwrap();
     let map = guard.get_or_insert_with(HashMap::new);
-    if let Some(name) = map.get(&pid) {
-        return name.clone();
+    let now = Instant::now();
+    if let Some(e) = map.get(&pid) {
+        if now.saturating_duration_since(e.at) < ENTRY_TTL {
+            return e.name.clone();
+        }
     }
     let name = query_basename(pid).unwrap_or_else(|| format!("pid-{pid}"));
-    map.insert(pid, name.clone());
+    map.insert(pid, Entry { name: name.clone(), at: now });
+    // Age out expired entries opportunistically. Cheap O(n) sweep and only
+    // runs when we already hold the lock.
+    map.retain(|_, e| now.saturating_duration_since(e.at) < ENTRY_TTL);
     name
 }
 

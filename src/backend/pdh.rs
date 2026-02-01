@@ -44,13 +44,13 @@ const PDH_CSTATUS_NO_OBJECT: u32 = 0xC0000BB8;
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default)]
-pub struct EngineInstance {
-    pub pid: Option<u32>,
-    pub luid: Option<String>,
-    pub engtype: Option<String>,
+pub(crate) struct EngineInstance {
+    pub(crate) pid: Option<u32>,
+    pub(crate) luid: Option<String>,
+    pub(crate) engtype: Option<String>,
 }
 
-pub fn parse_engine_instance(instance: &str) -> EngineInstance {
+pub(crate) fn parse_engine_instance(instance: &str) -> EngineInstance {
     let mut out = EngineInstance::default();
     let mut rest = instance;
     if let Some(body) = rest.strip_prefix("pid_") {
@@ -82,7 +82,7 @@ pub fn parse_engine_instance(instance: &str) -> EngineInstance {
 
 /// A single PDH counter whose path is a wildcard; samples via
 /// `PdhGetFormattedCounterArrayW` and returns per-instance values.
-pub struct WildcardCounter {
+pub(crate) struct WildcardCounter {
     query: PDH_HQUERY,
     counter: PDH_HCOUNTER,
     primed: bool,
@@ -95,7 +95,7 @@ pub struct WildcardCounter {
 unsafe impl Send for WildcardCounter {}
 
 impl WildcardCounter {
-    pub fn open(path: &str) -> Result<Self, BackendError> {
+    pub(crate) fn open(path: &str) -> Result<Self, BackendError> {
         let mut query = PDH_HQUERY::default();
         let rc = unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) };
         if rc != ERROR_SUCCESS.0 {
@@ -128,7 +128,7 @@ impl WildcardCounter {
 
     /// Collects the query once; the first call also primes so that rate
     /// counters have two samples before being formatted.
-    pub fn sample(&mut self) -> Result<Vec<(String, f64)>, BackendError> {
+    pub(crate) fn sample(&mut self) -> Result<Vec<(String, f64)>, BackendError> {
         let rc = unsafe { PdhCollectQueryData(self.query) };
         if rc != ERROR_SUCCESS.0 {
             return Err(pdh_err(rc, "PdhCollectQueryData"));
@@ -226,16 +226,16 @@ unsafe fn wstr_to_string(p: *const u16) -> String {
 // ---------------------------------------------------------------------------
 
 /// `\GPU Engine(*)\Utilization Percentage`
-pub struct EngineUtilQuery(pub WildcardCounter);
+pub(crate) struct EngineUtilQuery(pub(crate) WildcardCounter);
 
 impl EngineUtilQuery {
-    pub fn open() -> Result<Self, BackendError> {
+    pub(crate) fn open() -> Result<Self, BackendError> {
         Ok(Self(WildcardCounter::open(
             r"\GPU Engine(*)\Utilization Percentage",
         )?))
     }
 
-    pub fn sample(&mut self) -> Result<Vec<(EngineInstance, f64)>, BackendError> {
+    pub(crate) fn sample(&mut self) -> Result<Vec<(EngineInstance, f64)>, BackendError> {
         let rows = self.0.sample()?;
         Ok(rows
             .into_iter()
@@ -245,13 +245,13 @@ impl EngineUtilQuery {
 }
 
 /// `\GPU Adapter Memory(*)` — system-wide, keyed by LUID.
-pub struct AdapterMemoryQuery {
+pub(crate) struct AdapterMemoryQuery {
     shared: WildcardCounter,
     dedicated: WildcardCounter,
 }
 
 impl AdapterMemoryQuery {
-    pub fn open() -> Result<Self, BackendError> {
+    pub(crate) fn open() -> Result<Self, BackendError> {
         Ok(Self {
             shared: WildcardCounter::open(r"\GPU Adapter Memory(*)\Shared Usage")?,
             dedicated: WildcardCounter::open(r"\GPU Adapter Memory(*)\Dedicated Usage")?,
@@ -259,7 +259,7 @@ impl AdapterMemoryQuery {
     }
 
     /// Returns LUID -> (shared_bytes, dedicated_bytes).
-    pub fn sample(&mut self) -> Result<HashMap<String, (u64, u64)>, BackendError> {
+    pub(crate) fn sample(&mut self) -> Result<HashMap<String, (u64, u64)>, BackendError> {
         let s = self.shared.sample()?;
         let d = self.dedicated.sample()?;
         let mut out: HashMap<String, (u64, u64)> = HashMap::new();
@@ -278,26 +278,26 @@ impl AdapterMemoryQuery {
 }
 
 /// `\GPU Process Memory(*)` — per-process, keyed by (pid, LUID).
-pub struct ProcessMemoryQuery {
+pub(crate) struct ProcessMemoryQuery {
     shared: WildcardCounter,
     dedicated: WildcardCounter,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct ProcessMemSample {
-    pub shared: u64,
-    pub dedicated: u64,
+pub(crate) struct ProcessMemSample {
+    pub(crate) shared: u64,
+    pub(crate) dedicated: u64,
 }
 
 impl ProcessMemoryQuery {
-    pub fn open() -> Result<Self, BackendError> {
+    pub(crate) fn open() -> Result<Self, BackendError> {
         Ok(Self {
             shared: WildcardCounter::open(r"\GPU Process Memory(*)\Shared Usage")?,
             dedicated: WildcardCounter::open(r"\GPU Process Memory(*)\Dedicated Usage")?,
         })
     }
 
-    pub fn sample(&mut self) -> Result<HashMap<(u32, String), ProcessMemSample>, BackendError> {
+    pub(crate) fn sample(&mut self) -> Result<HashMap<(u32, String), ProcessMemSample>, BackendError> {
         let s = self.shared.sample()?;
         let d = self.dedicated.sample()?;
         let mut out: HashMap<(u32, String), ProcessMemSample> = HashMap::new();
@@ -320,16 +320,16 @@ impl ProcessMemoryQuery {
 /// PDH instance names look like `"0,0"` / `"0,1"` / ... / `"_Total"` and
 /// one `"<NUMA node>,_Total"` per group. We expose the raw (name, value)
 /// rows and leave classification to the caller.
-pub struct CpuQuery(pub WildcardCounter);
+pub(crate) struct CpuQuery(pub(crate) WildcardCounter);
 
 impl CpuQuery {
-    pub fn open() -> Result<Self, BackendError> {
+    pub(crate) fn open() -> Result<Self, BackendError> {
         Ok(Self(WildcardCounter::open(
             r"\Processor Information(*)\% Processor Time",
         )?))
     }
 
-    pub fn sample(&mut self) -> Result<Vec<(String, f64)>, BackendError> {
+    pub(crate) fn sample(&mut self) -> Result<Vec<(String, f64)>, BackendError> {
         self.0.sample()
     }
 }
