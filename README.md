@@ -1,77 +1,73 @@
 # xtop
 
-A simple top for GPU and NPU — one `top`-style view that covers both at once, with per-process attribution.
+A simple `top`.
 
-```
-┌ xtop — q/Esc quit   +/- procs (5) ────────────────────────────────┐
-│ ┌ GPU: Qualcomm(R) Adreno(TM) X1-85 GPU [Qualcomm] ─────────────┐ │
-│ │ util  [████░░░░░░░░░░░░░░░░]  18.4%                          │ │
-│ │ mem   [██░░░░░░░░░░░░░░░░░░]  0.82 / 15.04 GiB               │ │
-│ │ luid 0x00000000_0x0000F15B   17 procs                        │ │
-│ │ ▁▂▅█▇▅▃▂▁▂▄▇█▆▄                                              │ │
-│ │  PID  Name                   Util    Shared    Dedic.        │ │
-│ │ 16416 Code.exe              12.3%   315 MiB    0 MiB         │ │
-│ │ 17104 msedgewebview2.exe     4.1%    62 MiB    0 MiB         │ │
-│ │  ...                                                         │ │
-│ ├ NPU: Qualcomm Hexagon NPU [Qualcomm] ─────────────────────────┤ │
-│ │ util  [█░░░░░░░░░░░░░░░░░░░]   3.2%                          │ │
-│ │ mem   [░░░░░░░░░░░░░░░░░░░░]  0 MiB / 16 GiB                 │ │
-│ │  ...                                                         │ │
-│ └──────────────────────────────────────────────────────────────┘ │
-└──────────────────────────────────────────────────────────────────┘
-```
+One terminal UI that shows live GPU + NPU telemetry — utilization, memory,
+per-process attribution — across vendors and OSes.
 
-## Status
+## Platform status
 
-| Platform | GPU | NPU | Notes |
-|---|---|---|---|
-| Windows on ARM — Snapdragon X Elite | ✅ | ✅ | first-class target; matches Task Manager 1:1 |
-| Windows on ARM — Snapdragon X2 Elite | 🚧 | 🚧 | planned; same PDH path should work |
-| Linux (Snapdragon IoT / embedded) | 🚧 | 🚧 | planned, via DRM fdinfo + devfreq/sysfs |
-| Android (adb shell) | 🚧 | 🚧 | planned, via `/proc` + vendor sysfs |
-| Windows x86-64 (NVIDIA / AMD / Intel iGPU) | 🚧 | — | PDH counters likely work as-is for GPUs; unverified |
+| Platform                              | Status                             |
+| ------------------------------------- | ---------------------------------- |
+| Linux (NVIDIA, incl. WSL2)            | supported                          |
+| Windows on ARM — Snapdragon X Elite   | supported                          |
+| Linux (AMD / Intel / embedded SoC)    | not yet                            |
+| Android (`adb shell`)                 | not yet                            |
+| Windows x86-64 (NVIDIA / AMD / Intel) | untested — PDH path may work as-is |
 
-## Usage
-
-```
-xtop                       # interactive TUI, refresh every second
-xtop -d 500                # 500 ms refresh (range 100–99900)
-xtop --once                # one-shot text snapshot
-xtop --once --format json  # or: xtop --json
-xtop --once --format csv   # or: xtop --csv
-```
-
-TUI keys:
-
-- `q` / `Esc` — quit
-- `+` / `-` — grow / shrink the per-device process table (0..20 rows)
-
-## Build
-
-```
-cargo build --release
-```
+## Install
 
 Requires Rust 1.88+ (edition 2024).
 
-## Data sources
+```sh
+cargo install --path .
+# or
+cargo build --release
+./target/release/xtop
+```
 
-Everything comes from public Windows performance counters — the same ones Task Manager uses — so you can trust the numbers line up.
+No system-level NVIDIA driver dependency at build time: the Linux backend
+`dlopen`s `libnvidia-ml.so.1` at runtime and degrades cleanly if it's
+missing.
 
-- `\GPU Engine(*)\Utilization Percentage` — per-(process, adapter, engine) utilization
-- `\GPU Adapter Memory(*)\{Shared,Dedicated} Usage` — system-wide memory per adapter
-- `\GPU Process Memory(*)\{Shared,Dedicated} Usage` — per-process memory
-- `IDXGIAdapter4::GetDesc3` — friendly device names
+## Usage
 
-Device classification by engine-type set: `3D` present → GPU, `Compute`-only → NPU.
+```sh
+xtop                     # TUI
+xtop --once              # one-shot text snapshot
+xtop --once --json       # one-shot JSON snapshot
+xtop --once --csv        # one-shot CSV snapshot
+xtop -d 500              # TUI, 500 ms refresh
+```
 
-## Roadmap
+Keybindings (TUI):
 
-- Snapdragon X2 Elite (should work with current Windows backend; just needs verification)
-- Linux backend via DRM `fdinfo` (Mesa/panfrost-style) for Snapdragon-based IoT boards
-- Android backend for `adb shell xtop`, reading vendor sysfs
-- NVIDIA / AMD / Intel GPU coverage on Windows x86-64 — mostly a matter of testing; NVML for extra fields
+| Key       | Action                                    |
+| --------- | ----------------------------------------- |
+| `q`, Esc  | quit                                      |
+| `+` / `-` | grow / shrink the process-table row count |
+| `F6`      | cycle sort column                         |
+| click     | click a column header or CPU-legend row   |
+
+## Testing
+
+```sh
+cargo test --features fixture
+```
+
+23 tests run: 5 ratatui snapshot tests (via `insta`) rendering the TUI
+against a synthetic backend in four scenarios (`empty | typical | stress |
+edge`), plus unit tests for `/proc` parsing, CPU% math, and the
+process-table sort.
+
+To iterate on the TUI from a headless environment:
+
+```sh
+cargo run --features fixture -- --render-snapshot typical --size 120x40
+INSTA_UPDATE=always cargo test --features fixture  # accept intended changes
+```
 
 ## License
 
-TBD.
+Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE)
+at your option. Contributions are accepted under the same terms.

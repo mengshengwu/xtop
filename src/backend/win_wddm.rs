@@ -102,10 +102,8 @@ impl DeviceBackend for WddmBackend {
         }
 
         devices.sort_by(|a, b| {
-            (a.kind() as u8, a.static_info().device_name.clone()).cmp(&(
-                b.kind() as u8,
-                b.static_info().device_name.clone(),
-            ))
+            (a.kind() as u8, a.static_info().device_name.clone())
+                .cmp(&(b.kind() as u8, b.static_info().device_name.clone()))
         });
 
         if devices.is_empty() {
@@ -184,8 +182,7 @@ fn format_luid(luid: &LUID) -> String {
 
 fn resolve_name(luid: &str, kind: DeviceKind, names: &HashMap<String, DxgiName>) -> (String, bool) {
     if let Some(n) = names.get(luid) {
-        let is_software = n.description.contains("Microsoft Basic Render")
-            || n.vendor_id == 0x1414;
+        let is_software = n.description.contains("Microsoft Basic Render") || n.vendor_id == 0x1414;
         return (n.description.clone(), is_software);
     }
     let any_qcom = names
@@ -315,8 +312,7 @@ impl Device for WddmDevice {
         }
 
         // Merge util + mem into ProcessEntry.
-        let mut all_pids: HashSet<u32> =
-            per_pid_util.keys().copied().collect();
+        let mut all_pids: HashSet<u32> = per_pid_util.keys().copied().collect();
         all_pids.extend(per_pid_mem.keys().copied());
         let pid_vec: Vec<u32> = all_pids.iter().copied().collect();
         let host = host_proc::sample_batch(&pid_vec);
@@ -324,8 +320,7 @@ impl Device for WddmDevice {
             .into_iter()
             .map(|pid| {
                 let util = per_pid_util.get(&pid).copied().unwrap_or(0.0) as f32;
-                let (shared, dedicated) =
-                    per_pid_mem.get(&pid).copied().unwrap_or((0, 0));
+                let (shared, dedicated) = per_pid_mem.get(&pid).copied().unwrap_or((0, 0));
                 let h = host.get(&pid).copied().unwrap_or_default();
                 ProcessEntry {
                     pid,

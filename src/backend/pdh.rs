@@ -297,7 +297,9 @@ impl ProcessMemoryQuery {
         })
     }
 
-    pub(crate) fn sample(&mut self) -> Result<HashMap<(u32, String), ProcessMemSample>, BackendError> {
+    pub(crate) fn sample(
+        &mut self,
+    ) -> Result<HashMap<(u32, String), ProcessMemSample>, BackendError> {
         let s = self.shared.sample()?;
         let d = self.dedicated.sample()?;
         let mut out: HashMap<(u32, String), ProcessMemSample> = HashMap::new();

@@ -3,6 +3,12 @@ name = "xtop"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
+authors = ["Mengsheng Wu <mengshengwu@outlook.com>"]
+description = "A simple top."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["gpu", "npu", "tui", "top", "monitor"]
+categories = ["command-line-utilities", "visualization"]
 
 [features]
 # Enables a synthetic backend + `--render-snapshot` CLI path used by tests and

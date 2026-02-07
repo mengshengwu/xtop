@@ -54,7 +54,9 @@ fn render_title(f: &mut ratatui::Frame<'_>, area: Rect, index: usize, device: &d
         Span::raw(" ["),
         Span::styled(
             si.device_name.clone(),
-            Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::raw("] "),
         Span::styled(si.vendor.clone(), Style::default().fg(Color::Gray)),
@@ -133,7 +135,12 @@ fn render_bars(f: &mut ratatui::Frame<'_>, area: Rect, device: &dyn Device) {
     // Two halves separated by a 2-cell gap.
     let gap: u16 = 2;
     let half = area.width.saturating_sub(gap) / 2;
-    let gpu_area = Rect { x: area.x, y: area.y, width: half, height: 1 };
+    let gpu_area = Rect {
+        x: area.x,
+        y: area.y,
+        width: half,
+        height: 1,
+    };
     let mem_area = Rect {
         x: area.x + half + gap,
         y: area.y,
@@ -187,10 +194,8 @@ fn render_chart(
         })
         .collect();
 
-    let has_temp =
-        device.dynamic().temp_c.is_some() || ui.temp_history.iter().any(|v| *v > 0.0);
-    let has_power =
-        device.dynamic().power_w.is_some() || ui.power_history.iter().any(|v| *v > 0.0);
+    let has_temp = device.dynamic().temp_c.is_some() || ui.temp_history.iter().any(|v| *v > 0.0);
+    let has_power = device.dynamic().power_w.is_some() || ui.power_history.iter().any(|v| *v > 0.0);
 
     let (util_label, mem_label) = match device.kind() {
         DeviceKind::Gpu => ("GPU %", "GPU mem %"),
@@ -237,7 +242,10 @@ fn render_chart(
 
     let history_span_s = (HISTORY_LEN.saturating_sub(1) as u64) * app.sample_interval_secs;
     let x_labels = vec![
-        Span::styled(format!("-{history_span_s}s"), Style::default().fg(Color::DarkGray)),
+        Span::styled(
+            format!("-{history_span_s}s"),
+            Style::default().fg(Color::DarkGray),
+        ),
         Span::styled(
             format!("-{}s", history_span_s * 3 / 4),
             Style::default().fg(Color::DarkGray),

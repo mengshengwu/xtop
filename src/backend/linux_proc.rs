@@ -84,9 +84,13 @@ fn measure(pid: u32, state: &mut State, now: Instant) -> HostSample {
             s.cpu_pct = Some(pct.clamp(0.0, 100.0) as f32);
         }
     }
-    state
-        .prev
-        .insert(pid, Prev { at: now, cpu_ticks: parsed.cpu_ticks });
+    state.prev.insert(
+        pid,
+        Prev {
+            at: now,
+            cpu_ticks: parsed.cpu_ticks,
+        },
+    );
 
     s.host_mem_bytes = Some(parsed.rss_pages * state.page_size);
     s.name = resolve_name(pid);

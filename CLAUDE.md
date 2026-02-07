@@ -1,6 +1,6 @@
 # xtop — Claude context
 
-A simple top for GPU and NPU. This file is context for Claude Code (and other
+A simple top. This file is context for Claude Code (and other
 AI coding assistants) working in this repo. Keep it short and accurate.
 
 ## Project aim

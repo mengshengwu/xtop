@@ -153,9 +153,7 @@ impl Nvml {
                     let rc = (nvml.init_fn()?)();
                     if rc != NVML_SUCCESS {
                         dlclose(handle);
-                        return Err(BackendError::NotAvailable(format!(
-                            "nvmlInit_v2 rc={rc}"
-                        )));
+                        return Err(BackendError::NotAvailable(format!("nvmlInit_v2 rc={rc}")));
                     }
                     Ok(nvml)
                 }
@@ -175,11 +173,7 @@ impl Nvml {
                 get_count: load!(handle, "nvmlDeviceGetCount_v2", FnGetCount),
                 get_handle: load!(handle, "nvmlDeviceGetHandleByIndex_v2", FnGetHandle),
                 get_name: load!(handle, "nvmlDeviceGetName", FnBufQuery),
-                get_driver_version: load!(
-                    handle,
-                    "nvmlSystemGetDriverVersion",
-                    FnDriverVersion
-                ),
+                get_driver_version: load!(handle, "nvmlSystemGetDriverVersion", FnDriverVersion),
                 get_util: load!(handle, "nvmlDeviceGetUtilizationRates", FnGetUtilization),
                 get_memory: load!(handle, "nvmlDeviceGetMemoryInfo", FnGetMemory),
                 get_temp: load!(handle, "nvmlDeviceGetTemperature", FnGetTemp),
@@ -196,11 +190,7 @@ impl Nvml {
                     "nvmlDeviceGetGraphicsRunningProcesses_v3",
                     FnGetRunningProcs
                 ),
-                get_proc_util: load!(
-                    handle,
-                    "nvmlDeviceGetProcessUtilization",
-                    FnGetProcUtil
-                ),
+                get_proc_util: load!(handle, "nvmlDeviceGetProcessUtilization", FnGetProcUtil),
             })
         }
     }
@@ -265,14 +255,14 @@ impl DeviceBackend for NvmlBackend {
                 continue;
             }
             let mut name_buf = [0 as c_char; NVML_DEVICE_NAME_BUF];
-            let name = if unsafe {
-                (nvml.get_name)(h, name_buf.as_mut_ptr(), name_buf.len() as c_uint)
-            } == NVML_SUCCESS
-            {
-                unsafe { cstr_to_string(name_buf.as_ptr()) }
-            } else {
-                format!("NVIDIA GPU #{idx}")
-            };
+            let name =
+                if unsafe { (nvml.get_name)(h, name_buf.as_mut_ptr(), name_buf.len() as c_uint) }
+                    == NVML_SUCCESS
+                {
+                    unsafe { cstr_to_string(name_buf.as_ptr()) }
+                } else {
+                    format!("NVIDIA GPU #{idx}")
+                };
 
             devices.push(Box::new(NvmlDeviceImpl {
                 handle: h,
@@ -321,8 +311,8 @@ impl Device for NvmlDeviceImpl {
         let h = self.handle;
 
         let mut u = NvmlUtilization::default();
-        self.dynamic.util_pct = (unsafe { (n.get_util)(h, &mut u) } == NVML_SUCCESS)
-            .then_some(u.gpu as f32);
+        self.dynamic.util_pct =
+            (unsafe { (n.get_util)(h, &mut u) } == NVML_SUCCESS).then_some(u.gpu as f32);
         self.dynamic.util_eff_pct = self.dynamic.util_pct;
 
         let mut m = NvmlMemory::default();
@@ -406,7 +396,12 @@ impl NvmlDeviceImpl {
         let mut out = HashMap::new();
         let mut need: c_uint = 0;
         let rc = unsafe {
-            (n.get_proc_util)(self.handle, std::ptr::null_mut(), &mut need, self.last_proc_util_ts)
+            (n.get_proc_util)(
+                self.handle,
+                std::ptr::null_mut(),
+                &mut need,
+                self.last_proc_util_ts,
+            )
         };
         if need == 0 || (rc != NVML_SUCCESS && rc != NVML_ERROR_INSUFFICIENT_SIZE) {
             return out;
@@ -414,7 +409,12 @@ impl NvmlDeviceImpl {
         let mut buf = vec![NvmlProcUtilSample::default(); need as usize];
         let mut got = need;
         let rc2 = unsafe {
-            (n.get_proc_util)(self.handle, buf.as_mut_ptr(), &mut got, self.last_proc_util_ts)
+            (n.get_proc_util)(
+                self.handle,
+                buf.as_mut_ptr(),
+                &mut got,
+                self.last_proc_util_ts,
+            )
         };
         if rc2 != NVML_SUCCESS {
             return out;

@@ -76,9 +76,15 @@ fn compare(a: &RowRef, b: &RowRef, sort: SortState) -> Ordering {
     let primary = match sort.col {
         SortCol::Pid => b.pid.cmp(&a.pid),
         SortCol::Command => b.name.to_lowercase().cmp(&a.name.to_lowercase()),
-        SortCol::Gpu => b.gpu_util.partial_cmp(&a.gpu_util).unwrap_or(Ordering::Equal),
+        SortCol::Gpu => b
+            .gpu_util
+            .partial_cmp(&a.gpu_util)
+            .unwrap_or(Ordering::Equal),
         SortCol::GpuMem => b.gpu_mem.cmp(&a.gpu_mem),
-        SortCol::Npu => b.npu_util.partial_cmp(&a.npu_util).unwrap_or(Ordering::Equal),
+        SortCol::Npu => b
+            .npu_util
+            .partial_cmp(&a.npu_util)
+            .unwrap_or(Ordering::Equal),
         SortCol::NpuMem => b.npu_mem.cmp(&a.npu_mem),
         SortCol::Cpu => b
             .cpu_pct
@@ -125,7 +131,11 @@ pub(crate) fn render(
         .bg(Color::Blue)
         .add_modifier(Modifier::BOLD);
 
-    let active_col = if sort.is_default { None } else { Some(sort.col) };
+    let active_col = if sort.is_default {
+        None
+    } else {
+        Some(sort.col)
+    };
     let dir_arrow = match sort.dir {
         SortDir::Desc => '↓',
         SortDir::Asc => '↑',
@@ -254,7 +264,11 @@ mod tests {
 
     fn sorted(input: Vec<RowRef>, col: SortCol, dir: SortDir) -> Vec<u32> {
         let mut v = input;
-        let state = SortState { col, dir, is_default: false };
+        let state = SortState {
+            col,
+            dir,
+            is_default: false,
+        };
         v.sort_by(|a, b| compare(a, b, state));
         v.into_iter().map(|r| r.pid).collect()
     }
@@ -308,18 +322,12 @@ mod tests {
             row(2, 0.0, 0.0, 0.0, "apple"),
             row(3, 0.0, 0.0, 0.0, "Mango"),
         ];
-        assert_eq!(
-            sorted(rows, SortCol::Command, SortDir::Asc),
-            vec![2, 3, 1]
-        );
+        assert_eq!(sorted(rows, SortCol::Command, SortDir::Asc), vec![2, 3, 1]);
     }
 
     #[test]
     fn missing_cpu_treated_as_zero() {
-        let mut rows = vec![
-            row(1, 10.0, 0.0, 0.0, "a"),
-            row(2, 0.0, 0.0, 0.0, "b"),
-        ];
+        let mut rows = vec![row(1, 10.0, 0.0, 0.0, "a"), row(2, 0.0, 0.0, 0.0, "b")];
         rows[1].cpu_pct = None;
         assert_eq!(sorted(rows, SortCol::Cpu, SortDir::Desc), vec![1, 2]);
     }

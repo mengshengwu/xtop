@@ -207,8 +207,14 @@ intr 12345
 
     #[test]
     fn cpu_pct_busy_fraction() {
-        let prev = Ticks { total: 1000, idle: 800 };
-        let now = Ticks { total: 2000, idle: 1500 };
+        let prev = Ticks {
+            total: 1000,
+            idle: 800,
+        };
+        let now = Ticks {
+            total: 2000,
+            idle: 1500,
+        };
         // dt=1000, di=700, busy=300 -> 30%
         let p = pct(&prev, &now);
         assert!((p - 30.0).abs() < 0.001);
@@ -216,7 +222,10 @@ intr 12345
 
     #[test]
     fn cpu_pct_zero_elapsed_returns_zero() {
-        let t = Ticks { total: 1000, idle: 800 };
+        let t = Ticks {
+            total: 1000,
+            idle: 800,
+        };
         assert_eq!(pct(&t, &t), 0.0);
     }
 }

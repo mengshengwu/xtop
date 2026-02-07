@@ -31,7 +31,12 @@ pub(crate) fn render_host_mem(f: &mut ratatui::Frame<'_>, area: Rect, hm: &HostM
     // Mirror device bars(): two equal halves with a 2-cell gap.
     let gap: u16 = 2;
     let half = area.width.saturating_sub(gap) / 2;
-    let ram_area = Rect { x: area.x, y: area.y, width: half, height: 1 };
+    let ram_area = Rect {
+        x: area.x,
+        y: area.y,
+        width: half,
+        height: 1,
+    };
     let swp_area = Rect {
         x: area.x + half + gap,
         y: area.y,
@@ -50,11 +55,8 @@ pub(crate) fn render_cpu_panel(f: &mut ratatui::Frame<'_>, area: Rect, app: &App
     }
     // Reserve a fixed-width legend on the right; chart gets the rest.
     let legend_width = cpu_legend_width().min(area.width / 3);
-    let [chart_area, legend_area] = Layout::horizontal([
-        Constraint::Min(10),
-        Constraint::Length(legend_width),
-    ])
-    .areas(area);
+    let [chart_area, legend_area] =
+        Layout::horizontal([Constraint::Min(10), Constraint::Length(legend_width)]).areas(area);
 
     render_cpu_chart(f, chart_area, app);
     render_cpu_legend(f, legend_area, app);
@@ -71,8 +73,7 @@ fn render_cpu_chart(f: &mut ratatui::Frame<'_>, area: Rect, app: &AppState) {
         return;
     }
     let total_pts: Vec<(f64, f64)> = to_points(&app.cpu.total_history);
-    let per_core_pts: Vec<Vec<(f64, f64)>> =
-        app.cpu.per_core.iter().map(to_points).collect();
+    let per_core_pts: Vec<Vec<(f64, f64)>> = app.cpu.per_core.iter().map(to_points).collect();
 
     // Avg / Max series synthesized from per-core history so "focus Avg/Max"
     // gets a real trace. We walk each history column at the same index.
@@ -130,7 +131,11 @@ fn render_cpu_chart(f: &mut ratatui::Frame<'_>, area: Rect, app: &AppState) {
                 .name("")
                 .marker(symbols::Marker::Braille)
                 .graph_type(GraphType::Line)
-                .style(Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD))
+                .style(
+                    Style::default()
+                        .fg(Color::Magenta)
+                        .add_modifier(Modifier::BOLD),
+                )
                 .data(&max_pts),
         );
     }
@@ -141,14 +146,21 @@ fn render_cpu_chart(f: &mut ratatui::Frame<'_>, area: Rect, app: &AppState) {
                 .name("")
                 .marker(symbols::Marker::Braille)
                 .graph_type(GraphType::Line)
-                .style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD))
+                .style(
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
+                )
                 .data(&total_pts),
         );
     }
 
     let history_span_s = (HISTORY_LEN.saturating_sub(1) as u64) * app.sample_interval_secs;
     let x_labels = vec![
-        Span::styled(format!("-{history_span_s}s"), Style::default().fg(Color::DarkGray)),
+        Span::styled(
+            format!("-{history_span_s}s"),
+            Style::default().fg(Color::DarkGray),
+        ),
         Span::styled("0s", Style::default().fg(Color::DarkGray)),
     ];
 
@@ -156,7 +168,9 @@ fn render_cpu_chart(f: &mut ratatui::Frame<'_>, area: Rect, app: &AppState) {
         .block(
             Block::default().borders(Borders::ALL).title(Span::styled(
                 "CPU",
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
             )),
         )
         .legend_position(None)
@@ -205,7 +219,11 @@ fn render_cpu_legend(f: &mut ratatui::Frame<'_>, area: Rect, app: &AppState) {
         Some(CpuFocus::All),
     ));
     entries.push((format!("Avg  {avg:>3.0}%"), Color::Red, Some(CpuFocus::Avg)));
-    entries.push((format!("Max  {max:>3.0}%"), Color::Magenta, Some(CpuFocus::Max)));
+    entries.push((
+        format!("Max  {max:>3.0}%"),
+        Color::Magenta,
+        Some(CpuFocus::Max),
+    ));
     for (i, v) in cpu.last_per_core.iter().enumerate() {
         let color = palette[i % palette.len()];
         entries.push((

@@ -92,11 +92,51 @@ fn build(scenario: Scenario) -> Vec<Box<dyn Device>> {
 
 fn typical_gpu() -> FixtureDevice {
     let procs = vec![
-        proc_entry(4242, "chrome.exe", 18.3, mib(512), mib(256), Some(12.4), Some(mib(1536))),
-        proc_entry(4300, "code.exe", 9.1, mib(310), mib(140), Some(4.8), Some(mib(820))),
-        proc_entry(1860, "dwm.exe", 4.7, mib(180), mib(72), Some(1.1), Some(mib(210))),
-        proc_entry(9001, "explorer.exe", 1.2, mib(64), mib(20), Some(0.4), Some(mib(180))),
-        proc_entry(7777, "Spotify.exe", 0.8, mib(48), mib(12), Some(0.2), Some(mib(260))),
+        proc_entry(
+            4242,
+            "chrome.exe",
+            18.3,
+            mib(512),
+            mib(256),
+            Some(12.4),
+            Some(mib(1536)),
+        ),
+        proc_entry(
+            4300,
+            "code.exe",
+            9.1,
+            mib(310),
+            mib(140),
+            Some(4.8),
+            Some(mib(820)),
+        ),
+        proc_entry(
+            1860,
+            "dwm.exe",
+            4.7,
+            mib(180),
+            mib(72),
+            Some(1.1),
+            Some(mib(210)),
+        ),
+        proc_entry(
+            9001,
+            "explorer.exe",
+            1.2,
+            mib(64),
+            mib(20),
+            Some(0.4),
+            Some(mib(180)),
+        ),
+        proc_entry(
+            7777,
+            "Spotify.exe",
+            0.8,
+            mib(48),
+            mib(12),
+            Some(0.2),
+            Some(mib(260)),
+        ),
     ];
     FixtureDevice {
         kind: DeviceKind::Gpu,
@@ -134,7 +174,15 @@ fn typical_npu() -> FixtureDevice {
             Some(3.2),
             Some(mib(220)),
         ),
-        proc_entry(6010, "LiveCaptions.exe", 12.4, mib(48), mib(30), Some(0.9), Some(mib(85))),
+        proc_entry(
+            6010,
+            "LiveCaptions.exe",
+            12.4,
+            mib(48),
+            mib(30),
+            Some(0.9),
+            Some(mib(85)),
+        ),
     ];
     FixtureDevice {
         kind: DeviceKind::Npu,

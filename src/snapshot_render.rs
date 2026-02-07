@@ -6,8 +6,8 @@
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 
 use crate::backend::Device;
-use crate::backend::fixture::{FixtureBackend, Scenario};
 use crate::backend::DeviceBackend;
+use crate::backend::fixture::{FixtureBackend, Scenario};
 use crate::ui;
 
 pub(crate) fn render_scenario_to_string(
@@ -17,23 +17,20 @@ pub(crate) fn render_scenario_to_string(
     top_n: usize,
     warmup: usize,
 ) -> String {
-    let mut devices: Vec<Box<dyn Device>> = FixtureBackend::new(scenario)
-        .probe()
-        .unwrap_or_default();
+    let mut devices: Vec<Box<dyn Device>> =
+        FixtureBackend::new(scenario).probe().unwrap_or_default();
 
     let (mut state, mut app) = ui::make_state(&devices, top_n);
 
     // Inject deterministic host-side signals so snapshot tests exercise the
     // RAM strip + CPU panel without touching real PDH / MEMORYSTATUSEX.
     app.host_mem.set(
-        gib(24),           // ram used
-        gib(64),           // ram total
-        gib(2),             // swap used
-        gib(4),             // swap total
+        gib(24), // ram used
+        gib(64), // ram total
+        gib(2),  // swap used
+        gib(4),  // swap total
     );
-    let cores: Vec<f32> = (0..12)
-        .map(|i| 10.0 + (i as f32) * 4.0)
-        .collect();
+    let cores: Vec<f32> = (0..12).map(|i| 10.0 + (i as f32) * 4.0).collect();
     for t in 0..warmup {
         // Slight drift across warmup frames so the chart isn't flat.
         let total = 25.0 + (t as f32) * 0.5;

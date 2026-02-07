@@ -32,8 +32,8 @@ mod process_table;
 mod state;
 mod widgets;
 
-pub(crate) use state::{DeviceUi, make_state, push_samples};
 use state::{AppState, CpuFocus, TOP_N_MAX, TOP_N_MIN};
+pub(crate) use state::{DeviceUi, make_state, push_samples};
 
 use crate::backend::Device;
 
@@ -119,7 +119,11 @@ pub(crate) fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::
     };
 
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
+    execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        DisableMouseCapture
+    )?;
     terminal.show_cursor()?;
     result
 }
@@ -200,14 +204,31 @@ pub(crate) fn render(
     let help = Line::from(vec![
         Span::styled(
             " q/Esc",
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::raw(" quit  "),
-        Span::styled("+/-", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "+/-",
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" rows  "),
-        Span::styled("F6", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "F6",
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" sort  "),
-        Span::styled("click", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "click",
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" header/CPU legend "),
     ]);
     let outer = Block::default()
@@ -233,7 +254,11 @@ pub(crate) fn render(
     //   [ unified process table     Length  ]
     let show_host_mem = app.host_mem.ram_total > 0;
     let show_cpu = !app.cpu.total_history.is_empty();
-    let table_height = if app.top_n > 0 { 1 + app.top_n as u16 } else { 0 };
+    let table_height = if app.top_n > 0 {
+        1 + app.top_n as u16
+    } else {
+        0
+    };
 
     let mut constraints: Vec<Constraint> = Vec::new();
     if show_host_mem {
@@ -258,9 +283,8 @@ pub(crate) fn render(
     let devices_area = regions[idx];
     let table_area = regions[idx + 1];
 
-    let dev_constraints: Vec<Constraint> = (0..devices.len())
-        .map(|_| Constraint::Fill(1))
-        .collect();
+    let dev_constraints: Vec<Constraint> =
+        (0..devices.len()).map(|_| Constraint::Fill(1)).collect();
     let rows = Layout::vertical(dev_constraints).split(devices_area);
     for (i, (d, s)) in devices.iter().zip(ui.iter()).enumerate() {
         device::render(f, rows[i], i, d.as_ref(), s, app);

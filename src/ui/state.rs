@@ -81,13 +81,7 @@ pub(crate) struct HostMemUi {
 }
 
 impl HostMemUi {
-    pub(crate) fn set(
-        &mut self,
-        ram_used: u64,
-        ram_total: u64,
-        swap_used: u64,
-        swap_total: u64,
-    ) {
+    pub(crate) fn set(&mut self, ram_used: u64, ram_total: u64, swap_used: u64, swap_total: u64) {
         self.ram_used = ram_used;
         self.ram_total = ram_total;
         self.swap_used = swap_used;
@@ -137,11 +131,19 @@ impl SortState {
     pub(crate) fn click(self, col: SortCol) -> Self {
         if self.col == col && !self.is_default {
             match self.dir {
-                SortDir::Desc => Self { col, dir: SortDir::Asc, is_default: false },
+                SortDir::Desc => Self {
+                    col,
+                    dir: SortDir::Asc,
+                    is_default: false,
+                },
                 SortDir::Asc => Self::default_state(),
             }
         } else {
-            Self { col, dir: SortDir::Desc, is_default: false }
+            Self {
+                col,
+                dir: SortDir::Desc,
+                is_default: false,
+            }
         }
     }
 
@@ -157,7 +159,11 @@ impl SortState {
             SortCol::NpuMem => SortCol::Command,
             SortCol::Command => SortCol::Pid,
         };
-        Self { col, dir: SortDir::Desc, is_default: false }
+        Self {
+            col,
+            dir: SortDir::Desc,
+            is_default: false,
+        }
     }
 }
 
@@ -193,10 +199,7 @@ pub(crate) struct AppState {
     pub(crate) click_map: RefCell<ClickMap>,
 }
 
-pub(crate) fn make_state(
-    devices: &[Box<dyn Device>],
-    top_n: usize,
-) -> (Vec<DeviceUi>, AppState) {
+pub(crate) fn make_state(devices: &[Box<dyn Device>], top_n: usize) -> (Vec<DeviceUi>, AppState) {
     let ui = (0..devices.len()).map(|_| DeviceUi::new()).collect();
     (
         ui,

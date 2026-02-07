@@ -57,10 +57,7 @@ pub(crate) fn print_text(devices: &[Box<dyn Device>]) {
                     .cpu_pct
                     .map(|v| format!("{v:>5.1}%"))
                     .unwrap_or_else(|| "     -".into());
-                let host = p
-                    .host_mem_bytes
-                    .map(fmt_mb)
-                    .unwrap_or_else(|| "-".into());
+                let host = p.host_mem_bytes.map(fmt_mb).unwrap_or_else(|| "-".into());
                 println!(
                     "  {:>6}  {:>6}  {:>10}  {:>5.1}%  {:>10}  {:<30}",
                     p.pid,

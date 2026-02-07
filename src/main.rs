@@ -17,11 +17,7 @@ enum OutputFormat {
 }
 
 #[derive(Parser, Debug)]
-#[command(
-    name = "xtop",
-    about = "A simple top for GPU and NPU.",
-    version
-)]
+#[command(name = "xtop", about = "A simple top.", version)]
 struct Args {
     /// Print a single snapshot and exit instead of the TUI.
     #[arg(long)]
@@ -86,13 +82,8 @@ fn main() -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("invalid --size '{}' (expected WxH)", args.size))?;
         // 30 warm-up frames populate the sparkline without filling the whole
         // 120-sample history — keeps snapshots visually interesting.
-        let out = snapshot_render::render_scenario_to_string(
-            scenario,
-            w,
-            h,
-            args.snapshot_top_n,
-            30,
-        );
+        let out =
+            snapshot_render::render_scenario_to_string(scenario, w, h, args.snapshot_top_n, 30);
         print!("{out}");
         return Ok(());
     }
@@ -129,10 +120,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 #[cfg(windows)]
-fn run_debug_engines(
-    devices: &mut [Box<dyn backend::Device>],
-    ticks: usize,
-) -> anyhow::Result<()> {
+fn run_debug_engines(devices: &mut [Box<dyn backend::Device>], ticks: usize) -> anyhow::Result<()> {
     use backend::pdh::EngineUtilQuery;
     use std::collections::BTreeMap;
 
@@ -171,11 +159,7 @@ fn run_debug_engines(
             *sums.entry(key).or_insert(0.0) += v;
         }
 
-        println!(
-            "tick {t}: {} rows, {} non-zero",
-            rows.len(),
-            nonzero
-        );
+        println!("tick {t}: {} rows, {} non-zero", rows.len(), nonzero);
         for ((luid, engtype), sum) in &sums {
             println!("  luid={luid}  engtype={engtype:<16}  sum={sum:>6.2}%");
         }
@@ -193,4 +177,3 @@ fn run_debug_engines(
     }
     Ok(())
 }
-

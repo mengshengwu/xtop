@@ -51,7 +51,13 @@ pub(crate) fn resolve(pid: u32) -> String {
         }
     }
     let name = query_basename(pid).unwrap_or_else(|| format!("pid-{pid}"));
-    map.insert(pid, Entry { name: name.clone(), at: now });
+    map.insert(
+        pid,
+        Entry {
+            name: name.clone(),
+            at: now,
+        },
+    );
     // Age out expired entries opportunistically. Cheap O(n) sweep and only
     // runs when we already hold the lock.
     map.retain(|_, e| now.saturating_duration_since(e.at) < ENTRY_TTL);
@@ -79,11 +85,7 @@ fn query_basename(pid: u32) -> Option<String> {
         }
         buf.truncate(size as usize);
         let full = wide_to_string(&buf);
-        let base = full
-            .rsplit(['\\', '/'])
-            .next()
-            .unwrap_or(&full)
-            .to_string();
+        let base = full.rsplit(['\\', '/']).next().unwrap_or(&full).to_string();
         if base.is_empty() { None } else { Some(base) }
     }
 }
