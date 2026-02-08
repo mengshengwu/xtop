@@ -62,11 +62,11 @@ pub(crate) fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::
             }
             #[cfg(windows)]
             {
-                if let Some(q) = cpu_query.as_mut() {
-                    if let Ok(rows) = q.sample() {
-                        let (total, cores) = split_cpu_rows(&rows);
-                        app.cpu.push(total, &cores);
-                    }
+                if let Some(q) = cpu_query.as_mut()
+                    && let Ok(rows) = q.sample()
+                {
+                    let (total, cores) = split_cpu_rows(&rows);
+                    app.cpu.push(total, &cores);
                 }
                 if let Some(hm) = crate::backend::host_mem::sample() {
                     app.host_mem.set(
@@ -97,15 +97,11 @@ pub(crate) fn run(mut devices: Vec<Box<dyn Device>>, interval: Duration) -> io::
             match event::read()? {
                 Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
                     KeyCode::Char('q') | KeyCode::Esc => break Ok(()),
-                    KeyCode::Char('+') | KeyCode::Char('=') => {
-                        if app.top_n < TOP_N_MAX {
-                            app.top_n += 1;
-                        }
+                    KeyCode::Char('+') | KeyCode::Char('=') if app.top_n < TOP_N_MAX => {
+                        app.top_n += 1;
                     }
-                    KeyCode::Char('-') | KeyCode::Char('_') => {
-                        if app.top_n > TOP_N_MIN {
-                            app.top_n -= 1;
-                        }
+                    KeyCode::Char('-') | KeyCode::Char('_') if app.top_n > TOP_N_MIN => {
+                        app.top_n -= 1;
                     }
                     KeyCode::F(6) => app.sort = app.sort.next_col(),
                     _ => {}
@@ -168,10 +164,10 @@ fn split_cpu_rows(rows: &[(String, f64)]) -> (f32, Vec<f32>) {
         if name.ends_with(",_Total") {
             continue;
         }
-        if let Some((g, c)) = name.split_once(',') {
-            if let (Ok(g), Ok(c)) = (g.parse::<u32>(), c.parse::<u32>()) {
-                cores.push((g, c, *v as f32));
-            }
+        if let Some((g, c)) = name.split_once(',')
+            && let (Ok(g), Ok(c)) = (g.parse::<u32>(), c.parse::<u32>())
+        {
+            cores.push((g, c, *v as f32));
         }
     }
     cores.sort_by_key(|(g, c, _)| (*g, *c));

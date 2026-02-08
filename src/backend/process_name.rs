@@ -45,10 +45,10 @@ pub(crate) fn resolve(pid: u32) -> String {
     let mut guard = CACHE.lock().unwrap();
     let map = guard.get_or_insert_with(HashMap::new);
     let now = Instant::now();
-    if let Some(e) = map.get(&pid) {
-        if now.saturating_duration_since(e.at) < ENTRY_TTL {
-            return e.name.clone();
-        }
+    if let Some(e) = map.get(&pid)
+        && now.saturating_duration_since(e.at) < ENTRY_TTL
+    {
+        return e.name.clone();
     }
     let name = query_basename(pid).unwrap_or_else(|| format!("pid-{pid}"));
     map.insert(

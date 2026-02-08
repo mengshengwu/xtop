@@ -53,21 +53,22 @@ pub(crate) struct EngineInstance {
 pub(crate) fn parse_engine_instance(instance: &str) -> EngineInstance {
     let mut out = EngineInstance::default();
     let mut rest = instance;
-    if let Some(body) = rest.strip_prefix("pid_") {
-        if let Some(end) = body.find('_') {
-            if let Ok(pid) = body[..end].parse::<u32>() {
-                out.pid = Some(pid);
-            }
-            rest = &body[end + 1..];
+    if let Some(body) = rest.strip_prefix("pid_")
+        && let Some(end) = body.find('_')
+    {
+        if let Ok(pid) = body[..end].parse::<u32>() {
+            out.pid = Some(pid);
         }
+        rest = &body[end + 1..];
     }
     if let Some(pos) = rest.find("luid_") {
         let body = &rest[pos + "luid_".len()..];
         let mut parts = body.splitn(3, '_');
-        if let (Some(hi), Some(lo)) = (parts.next(), parts.next()) {
-            if hi.starts_with("0x") && lo.starts_with("0x") {
-                out.luid = Some(format!("{hi}_{lo}"));
-            }
+        if let (Some(hi), Some(lo)) = (parts.next(), parts.next())
+            && hi.starts_with("0x")
+            && lo.starts_with("0x")
+        {
+            out.luid = Some(format!("{hi}_{lo}"));
         }
     }
     if let Some(pos) = rest.find("engtype_") {

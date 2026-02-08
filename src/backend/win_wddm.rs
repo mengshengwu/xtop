@@ -282,14 +282,12 @@ impl Device for WddmDevice {
             .map(|v| v.clamp(0.0, 100.0) as f32);
 
         // Device-level memory.
-        if let Some(m) = &self.mem_query {
-            if let Ok(mut q) = m.lock() {
-                if let Ok(map) = q.sample() {
-                    if let Some((shared, dedicated)) = map.get(&self.luid) {
-                        self.dynamic.mem_used = Some(shared + dedicated);
-                    }
-                }
-            }
+        if let Some(m) = &self.mem_query
+            && let Ok(mut q) = m.lock()
+            && let Ok(map) = q.sample()
+            && let Some((shared, dedicated)) = map.get(&self.luid)
+        {
+            self.dynamic.mem_used = Some(shared + dedicated);
         }
         if let Ok(total) = query_total_budget(&self.luid) {
             self.dynamic.mem_total = Some(total);
@@ -299,14 +297,13 @@ impl Device for WddmDevice {
 
         // Per-process memory for this LUID.
         let mut per_pid_mem: HashMap<u32, (u64, u64)> = HashMap::new();
-        if let Some(pm) = &self.proc_mem_query {
-            if let Ok(mut q) = pm.lock() {
-                if let Ok(map) = q.sample() {
-                    for ((pid, luid), sample) in map {
-                        if luid == self.luid {
-                            per_pid_mem.insert(pid, (sample.shared, sample.dedicated));
-                        }
-                    }
+        if let Some(pm) = &self.proc_mem_query
+            && let Ok(mut q) = pm.lock()
+            && let Ok(map) = q.sample()
+        {
+            for ((pid, luid), sample) in map {
+                if luid == self.luid {
+                    per_pid_mem.insert(pid, (sample.shared, sample.dedicated));
                 }
             }
         }
